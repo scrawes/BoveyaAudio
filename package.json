@@ -1,18 +1,20 @@
 {
   "name": "boveya-audio",
   "private": true,
-  "version": "0.8.3",
+  "version": "0.9.2",
   "description": "Boveya Audio — gerçek zamanlı mikrofon ses işleme uygulaması",
   "repository": {
     "type": "git",
-    "url": "https://github.com/scrawes/wessaudio.git"
+    "url": "https://github.com/scrawes/BoveyaAudio.git"
   },
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:pro": "tsc && vite build --mode pro",
+    "tauri:pro": "node scripts/clean-bundle.cjs && tauri build --config src-tauri/tauri.pro.conf.json -- --features pro"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.0",

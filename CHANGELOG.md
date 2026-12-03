@@ -1,5 +1,35 @@
 # Sürüm notları
 
+## 0.9.2
+- Standart sürümün arayüzü Pro ile aynı tasarıma geçti: grafit ve şampanya palet, döner düğmeler, sinyal yolu, LED ölçerler
+- Standart sürüm: Pro'daki detaylı ekolayzer (canlı analiz, hazır ayarlar) ve uygulama bazlı otomatik profil artık standart sürümde de var
+- Pencere boyutu 1100×700 oldu
+- Pro: ekolayzer baştan yapıldı ve sinyal yolunda 3. sıraya alındı (yeni varsayılan sıra: ekolayzer, gate, de-esser...)
+- Pro ekolayzer: canlı frekans analizörü (FFT), boş alana çift tıklayarak band ekleme, sağ tıkla silme, band bilgi göstergesi, Q aralığı 18'e çıktı
+- Pro ekolayzer: 19 hazır ayar (ses netliği, yayın sesi, podcast, erkek ve kadın ses, boğuk mikrofonu açma, elektrik uğultusu, telefon ve daha fazlası) ve "Etki" ayarı ile hazır ayarın şiddetini değiştirme
+- Pro: pencere ve arayüz küçültüldü (1100×700, en az 980×620); uygulama açıldığında ekolayzer seçili gelir
+- Pro arayüzü yumuşak, premium bir görünüme taşındı: grafit zemin, şampanya vurgu, DM Sans yazı tipi
+- Pro: kaydırıcıların yerini döner düğmeler aldı (sürükle, tekerlek, ok tuşları; çift tıklayınca varsayılan; Shift ile ince ayar)
+- Pro: bölmeli LED ölçerler, kompresör için canlı transfer eğrisi, sinyal yolu görünümünde zincir
+- Pro logosu, simgeleri, kurulum görselleri ve site görselleri yeni palete göre yenilendi
+
+## 0.9.1
+- Boveya Audio Pro arayüzü baştan tasarlandı: stüdyo düzeni (sinyal zinciri, modül editörü, ölçerler), yeni Pro logosu
+- Pro: dokuz modülün sırası sürükle-bırak ile serbestçe değiştirilebilir (limiter her zaman sonda kalır)
+- Pro: etkileşimli 10 bantlı ekolayzer; çan, raf, notch, high-pass ve low-pass türleri
+- Pro: yeni modüller exciter ve eko; sıcaklık için dört mod; oda efektine pre-delay
+- Pro: gate hold ve range, kompresör knee ve paralel karışım, de-esser bant genişliği, limiter knee, faz çevirme
+- Pro: tepe tutmalı ölçerler, çok bantlı kazanç azaltma göstergesi, geri al ve yinele, A/B karşılaştırma
+- Pro kurulum sihirbazı için özel kurulum görselleri
+
+
+## 0.9.0
+- Boveya Audio Pro eklendi: ayrı uygulama, ayrı simge, ayrı ayar ve profil klasörü
+- Pro modülleri: çok bantlı kompresör (3 bant), sıcaklık (saturation) ve oda efekti
+- Pro: uygulama bazlı otomatik profil; öndeki uygulamaya göre profil kendiliğinden değişir
+- Web sitesi ana sayfa olarak yeniden tasarlandı; kullanım kılavuzu ayrı sayfaya taşındı
+- Depo adı BoveyaAudio olarak güncellendi
+
 ## 0.8.3
 - Uygulama adı Boveya Audio olarak güncellendi; logo, simgeler ve ekran görüntüleri yenilendi
 - Kulaklık sekmesi kaldırıldı; uygulama yalnızca mikrofon işlemeye odaklanır
