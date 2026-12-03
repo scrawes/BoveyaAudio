@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use crate::denoise::Denoiser;
+use crate::pro_dsp::{parse_order, Stage};
 use std::f32::consts::PI;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -12,6 +13,12 @@ pub struct EqBand {
     pub q: f32,
     #[serde(rename = "type")]
     pub band_type: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +113,8 @@ pub struct DspConfig {
     pub de_esser: DeEsserConfig,
     pub compressor: CompressorConfig,
     pub limiter: LimiterConfig,
+    #[serde(default)]
+    pub pro: crate::pro_dsp::ProConfig,
 }
 
 impl Default for DspConfig {
@@ -136,6 +145,7 @@ impl Default for DspConfig {
                         gain_db: 2.5,
                         q: 0.8,
                         band_type: "lowshelf".into(),
+                        enabled: true,
                     },
                     EqBand {
                         id: "b2".into(),
@@ -144,6 +154,7 @@ impl Default for DspConfig {
                         gain_db: -3.0,
                         q: 1.6,
                         band_type: "peaking".into(),
+                        enabled: true,
                     },
                     EqBand {
                         id: "b3".into(),
@@ -152,6 +163,7 @@ impl Default for DspConfig {
                         gain_db: 1.0,
                         q: 1.1,
                         band_type: "peaking".into(),
+                        enabled: true,
                     },
                     EqBand {
                         id: "b4".into(),
@@ -160,6 +172,7 @@ impl Default for DspConfig {
                         gain_db: 3.2,
                         q: 1.4,
                         band_type: "peaking".into(),
+                        enabled: true,
                     },
                     EqBand {
                         id: "b5".into(),
@@ -168,6 +181,7 @@ impl Default for DspConfig {
                         gain_db: 2.0,
                         q: 0.7,
                         band_type: "highshelf".into(),
+                        enabled: true,
                     },
                 ],
             },
@@ -184,6 +198,7 @@ impl Default for DspConfig {
                 enabled: true,
                 ceiling_db: -1.0,
             },
+            pro: Default::default(),
         }
     }
 }
@@ -198,6 +213,11 @@ pub struct TelemetryData {
     pub cpu_load_percent: f32,
     pub latency_ms: f32,
     pub spectrum: Vec<f32>,
+    #[serde(default)]
+    pub band_gr_db: [f32; 3],
+    /// Pro: ekolayzer ekranı için 64 bantlı canlı frekans analizi (0..1)
+    #[serde(default)]
+    pub eq_spectrum: Vec<f32>,
 }
 
 impl Default for TelemetryData {
@@ -210,12 +230,14 @@ impl Default for TelemetryData {
             cpu_load_percent: 0.8,
             latency_ms: 5.3,
             spectrum: vec![0.04; 32],
+            band_gr_db: [0.0; 3],
+            eq_spectrum: Vec::new(),
         }
     }
 }
 
 #[derive(Clone, Default)]
-struct BiquadFilter {
+pub(crate) struct BiquadFilter {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -226,7 +248,40 @@ struct BiquadFilter {
 }
 
 impl BiquadFilter {
-    fn set_highpass(&mut self, sample_rate: f32, cutoff: f32, q: f32) {
+    /// Yalnızca katsayıları kopyalar; süzgecin iç durumu (z1, z2) korunur
+    pub(crate) fn copy_coeffs(&mut self, o: &BiquadFilter) {
+        self.b0 = o.b0;
+        self.b1 = o.b1;
+        self.b2 = o.b2;
+        self.a1 = o.a1;
+        self.a2 = o.a2;
+    }
+
+    pub(crate) fn set_lowpass(&mut self, sample_rate: f32, cutoff: f32, q: f32) {
+        let w0 = 2.0 * PI * cutoff.clamp(20.0, sample_rate * 0.45) / sample_rate;
+        let alpha = w0.sin() / (2.0 * q.max(0.1));
+        let cos_w0 = w0.cos();
+        let a0 = 1.0 + alpha;
+        self.b0 = (1.0 - cos_w0) * 0.5 / a0;
+        self.b1 = (1.0 - cos_w0) / a0;
+        self.b2 = (1.0 - cos_w0) * 0.5 / a0;
+        self.a1 = -2.0 * cos_w0 / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
+    pub(crate) fn set_notch(&mut self, sample_rate: f32, freq: f32, q: f32) {
+        let w0 = 2.0 * PI * freq.clamp(20.0, sample_rate * 0.45) / sample_rate;
+        let alpha = w0.sin() / (2.0 * q.max(0.1));
+        let cos_w0 = w0.cos();
+        let a0 = 1.0 + alpha;
+        self.b0 = 1.0 / a0;
+        self.b1 = -2.0 * cos_w0 / a0;
+        self.b2 = 1.0 / a0;
+        self.a1 = -2.0 * cos_w0 / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
+    pub(crate) fn set_highpass(&mut self, sample_rate: f32, cutoff: f32, q: f32) {
         let w0 = 2.0 * PI * cutoff.clamp(20.0, sample_rate * 0.45) / sample_rate;
         let alpha = w0.sin() / (2.0 * q.max(0.1));
         let cos_w0 = w0.cos();
@@ -245,7 +300,7 @@ impl BiquadFilter {
         self.a2 = a2 / a0;
     }
 
-    fn set_peaking(&mut self, sample_rate: f32, freq: f32, gain_db: f32, q: f32) {
+    pub(crate) fn set_peaking(&mut self, sample_rate: f32, freq: f32, gain_db: f32, q: f32) {
         let a = 10.0_f32.powf(gain_db / 40.0);
         let w0 = 2.0 * PI * freq.clamp(20.0, sample_rate * 0.45) / sample_rate;
         let alpha = w0.sin() / (2.0 * q.max(0.1));
@@ -311,7 +366,7 @@ impl BiquadFilter {
     }
 
     #[inline]
-    fn process(&mut self, x: f32) -> f32 {
+    pub(crate) fn process(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -323,16 +378,37 @@ pub struct DspProcessor {
     sample_rate: f32,
     hpf: BiquadFilter,
     eq_bands: Vec<BiquadFilter>,
+    eq_on: Vec<bool>,
     gate_env: f32,
     gate_gain: f32,
     gate_open: bool,
+    gate_hold: u32,
     comp_env: f32,
     de_band: BiquadFilter,
     de_env: f32,
     denoiser: Option<Box<Denoiser>>,
+    pro: crate::pro_dsp::ProDsp,
     noise_was_on: bool,
     sync_key: u64,
     scratch: Vec<f32>,
+}
+
+/// Her ses bloğunun başında bir kez hesaplanan zaman sabitleri ve eşikler
+struct Prep {
+    pro_on: bool,
+    gate_thresh: f32,
+    gate_att: f32,
+    gate_rel: f32,
+    gate_hold: u32,
+    gate_floor: f32,
+    comp_att: f32,
+    comp_rel: f32,
+    knee: f32,
+    comp_mix: f32,
+    makeup: f32,
+    de_att: f32,
+    de_rel: f32,
+    de_thr: f32,
 }
 
 impl DspProcessor {
@@ -341,19 +417,26 @@ impl DspProcessor {
             sample_rate,
             hpf: BiquadFilter::default(),
             eq_bands: vec![BiquadFilter::default(); 5],
+            eq_on: vec![true; 5],
             gate_env: 0.0,
             gate_gain: 0.0,
             gate_open: false,
+            gate_hold: 0,
             comp_env: 0.0,
             de_band: BiquadFilter::default(),
             de_env: 0.0,
             denoiser: None,
+            pro: crate::pro_dsp::ProDsp::new(sample_rate),
             noise_was_on: false,
             sync_key: 0,
             scratch: Vec::new(),
         };
         proc.sync_filters(&DspConfig::default());
         proc
+    }
+
+    fn de_q(cfg: &DspConfig) -> f32 {
+        if cfg!(feature = "pro") { cfg.pro.de_esser.q.clamp(0.4, 6.0) } else { 1.5 }
     }
 
     fn fingerprint(cfg: &DspConfig) -> u64 {
@@ -364,11 +447,13 @@ impl DspProcessor {
         };
         mix(cfg.hpf.cutoff_hz);
         mix(cfg.de_esser.freq_hz);
+        mix(Self::de_q(cfg));
         mix(cfg.eq.bands.len() as f32);
         for b in &cfg.eq.bands {
             mix(b.freq);
             mix(b.gain_db);
             mix(b.q);
+            mix(b.enabled as u8 as f32);
             mix(b.band_type.len() as f32);
             mix(b.band_type.as_bytes().first().copied().unwrap_or(0) as f32);
         }
@@ -383,15 +468,139 @@ impl DspProcessor {
         }
         self.sync_key = key;
         self.hpf.set_highpass(self.sample_rate, cfg.hpf.cutoff_hz, 0.707);
-        self.de_band.set_bandpass(self.sample_rate, cfg.de_esser.freq_hz, 1.5);
+        self.de_band.set_bandpass(self.sample_rate, cfg.de_esser.freq_hz, Self::de_q(cfg));
         if self.eq_bands.len() != cfg.eq.bands.len() {
             self.eq_bands.resize(cfg.eq.bands.len(), BiquadFilter::default());
         }
+        self.eq_on = cfg.eq.bands.iter().map(|b| b.enabled).collect();
         for (filter, band) in self.eq_bands.iter_mut().zip(cfg.eq.bands.iter()) {
             match band.band_type.as_str() {
                 "lowshelf" => filter.set_shelf(self.sample_rate, band.freq, band.gain_db, band.q, false),
                 "highshelf" => filter.set_shelf(self.sample_rate, band.freq, band.gain_db, band.q, true),
+                "notch" => filter.set_notch(self.sample_rate, band.freq, band.q),
+                "lowpass" => filter.set_lowpass(self.sample_rate, band.freq, band.q),
+                "highpass" => filter.set_highpass(self.sample_rate, band.freq, band.q),
                 _ => filter.set_peaking(self.sample_rate, band.freq, band.gain_db, band.q),
+            }
+        }
+    }
+
+    fn prep(&self, cfg: &DspConfig, pro_on: bool) -> Prep {
+        let sr = self.sample_rate;
+        let hold_ms = if pro_on { cfg.pro.gate.hold_ms.clamp(0.0, 1000.0) } else { 0.0 };
+        let floor_db = if pro_on { cfg.pro.gate.range_db } else { -90.0 };
+        Prep {
+            pro_on,
+            gate_thresh: db_to_lin(cfg.gate.threshold_db),
+            gate_att: (-1.0 / (cfg.gate.attack_ms.max(0.5) * 0.001 * sr)).exp(),
+            gate_rel: (-1.0 / (cfg.gate.release_ms.max(1.0) * 0.001 * sr)).exp(),
+            gate_hold: (hold_ms * 0.001 * sr) as u32,
+            gate_floor: if floor_db <= -90.0 { 0.0 } else { db_to_lin(floor_db) },
+            comp_att: (-1.0 / (cfg.compressor.attack_ms.max(0.5) * 0.001 * sr)).exp(),
+            comp_rel: (-1.0 / (cfg.compressor.release_ms.max(1.0) * 0.001 * sr)).exp(),
+            knee: if pro_on { cfg.pro.comp.knee_db.clamp(0.1, 24.0) } else { 6.0 },
+            comp_mix: if pro_on { cfg.pro.comp.mix.clamp(0.0, 1.0) } else { 1.0 },
+            makeup: db_to_lin(cfg.compressor.makeup_db),
+            de_att: (-1.0 / (0.001 * sr)).exp(),
+            de_rel: (-1.0 / (0.040 * sr)).exp(),
+            de_thr: db_to_lin(cfg.de_esser.threshold_db),
+        }
+    }
+
+    #[inline(always)]
+    fn run_stage(&mut self, st: Stage, mut s: f32, p: &Prep, cfg: &DspConfig, max_gr: &mut f32) -> f32 {
+        match st {
+            Stage::Gate => {
+                if cfg.gate.enabled {
+                    let level = s.abs();
+                    if level > self.gate_env {
+                        self.gate_env = p.gate_att * self.gate_env + (1.0 - p.gate_att) * level;
+                    } else {
+                        self.gate_env = p.gate_rel * self.gate_env + (1.0 - p.gate_rel) * level;
+                    }
+                    // Histerezis: açıkken eşiğin 3 dB altına inmeden kapanmaz (titreme/kesilme olmaz)
+                    let thr = if self.gate_open { p.gate_thresh * 0.708 } else { p.gate_thresh };
+                    if self.gate_env >= thr {
+                        self.gate_open = true;
+                        self.gate_hold = p.gate_hold;
+                    } else if self.gate_hold > 0 {
+                        self.gate_hold -= 1;
+                    } else {
+                        self.gate_open = false;
+                    }
+                    let target = if self.gate_open { 1.0 } else { p.gate_floor };
+                    let coeff = if target > self.gate_gain { p.gate_att } else { p.gate_rel };
+                    self.gate_gain = coeff * self.gate_gain + (1.0 - coeff) * target;
+                    s *= self.gate_gain;
+                } else {
+                    self.gate_gain = 1.0;
+                }
+                s
+            }
+            Stage::Eq => {
+                if cfg.eq.enabled {
+                    for (filter, on) in self.eq_bands.iter_mut().zip(self.eq_on.iter()) {
+                        if *on {
+                            s = filter.process(s);
+                        }
+                    }
+                }
+                s
+            }
+            Stage::DeEsser => {
+                if cfg.de_esser.enabled {
+                    let band = self.de_band.process(s);
+                    let lvl = band.abs();
+                    let c = if lvl > self.de_env { p.de_att } else { p.de_rel };
+                    self.de_env = c * self.de_env + (1.0 - c) * lvl;
+                    if self.de_env > p.de_thr {
+                        let env_db = lin_to_db(self.de_env);
+                        let gr = ((env_db - cfg.de_esser.threshold_db) * 0.9)
+                            .min(cfg.de_esser.max_reduction_db.max(0.0));
+                        // Sadece cızırtı bandını kıs, geri kalan sese dokunma
+                        s -= band * (1.0 - db_to_lin(-gr));
+                    }
+                }
+                s
+            }
+            Stage::Comp => {
+                if cfg.compressor.enabled {
+                    let dry = s;
+                    let level = s.abs().max(1e-6);
+                    if level > self.comp_env {
+                        self.comp_env = p.comp_att * self.comp_env + (1.0 - p.comp_att) * level;
+                    } else {
+                        self.comp_env = p.comp_rel * self.comp_env + (1.0 - p.comp_rel) * level;
+                    }
+                    let env_db = lin_to_db(self.comp_env);
+                    let over = env_db - cfg.compressor.threshold_db;
+                    let slope = 1.0 - 1.0 / cfg.compressor.ratio.max(1.0);
+                    let knee = p.knee;
+                    let gr_db = if 2.0 * over < -knee {
+                        0.0
+                    } else if 2.0 * over.abs() <= knee {
+                        slope * (over + knee / 2.0).powi(2) / (2.0 * knee)
+                    } else {
+                        slope * over
+                    };
+                    if gr_db > *max_gr {
+                        *max_gr = gr_db;
+                    }
+                    s *= db_to_lin(-gr_db);
+                    s *= p.makeup;
+                    if p.comp_mix < 0.999 {
+                        // Paralel sıkıştırma: işlenmiş ve işlenmemiş ses karıştırılır
+                        s = dry * (1.0 - p.comp_mix) + s * p.comp_mix;
+                    }
+                }
+                s
+            }
+            other => {
+                if p.pro_on {
+                    self.pro.stage_sample(other, s, &cfg.pro)
+                } else {
+                    s
+                }
             }
         }
     }
@@ -403,18 +612,16 @@ impl DspProcessor {
 
         let in_gain = db_to_lin(cfg.input_gain_db);
         let out_gain = db_to_lin(cfg.output_gain_db);
-
-        let gate_thresh_lin = db_to_lin(cfg.gate.threshold_db);
-        let gate_att = (-1.0 / (cfg.gate.attack_ms.max(0.5) * 0.001 * self.sample_rate)).exp();
-        let gate_rel = (-1.0 / (cfg.gate.release_ms.max(1.0) * 0.001 * self.sample_rate)).exp();
-
-        let comp_att = (-1.0 / (cfg.compressor.attack_ms.max(0.5) * 0.001 * self.sample_rate)).exp();
-        let comp_rel = (-1.0 / (cfg.compressor.release_ms.max(1.0) * 0.001 * self.sample_rate)).exp();
-        let de_att = (-1.0 / (0.001 * self.sample_rate)).exp();
-        let de_rel = (-1.0 / (0.040 * self.sample_rate)).exp();
-        let de_thr_lin = db_to_lin(cfg.de_esser.threshold_db);
-        let makeup_lin = db_to_lin(cfg.compressor.makeup_db);
         let ceiling_lin = db_to_lin(cfg.limiter.ceiling_db);
+
+        let pro_on = cfg!(feature = "pro") && !cfg.master_bypass;
+        let p = self.prep(cfg, pro_on);
+        let (order, order_len) = parse_order(&cfg.pro.order);
+        let lim_knee = if pro_on { cfg.pro.limiter.knee.clamp(0.3, 0.95) } else { 0.7 };
+        let invert = pro_on && cfg.pro.out.invert;
+        if pro_on {
+            self.pro.prepare(&cfg.pro);
+        }
 
         // Yapay zeka gürültü bastırma: tüm bloğa tek seferde (RNNoise çerçeve tabanlı)
         let noise_on = cfg.noise.enabled && !cfg.master_bypass;
@@ -445,80 +652,24 @@ impl DspProcessor {
                     s = self.hpf.process(s);
                 }
 
-                if cfg.gate.enabled {
-                    let level = s.abs();
-                    if level > self.gate_env {
-                        self.gate_env = gate_att * self.gate_env + (1.0 - gate_att) * level;
-                    } else {
-                        self.gate_env = gate_rel * self.gate_env + (1.0 - gate_rel) * level;
-                    }
-                    // Histerezis: açıkken eşiğin 3 dB altına inmeden kapanmaz (titreme/kesilme olmaz)
-                    let thr = if self.gate_open { gate_thresh_lin * 0.708 } else { gate_thresh_lin };
-                    self.gate_open = self.gate_env >= thr;
-                    let target = if self.gate_open { 1.0 } else { 0.0 };
-                    let coeff = if target > self.gate_gain { gate_att } else { gate_rel };
-                    self.gate_gain = coeff * self.gate_gain + (1.0 - coeff) * target;
-                    s *= self.gate_gain;
-                } else {
-                    self.gate_gain = 1.0;
-                }
-
-                if cfg.eq.enabled {
-                    for filter in self.eq_bands.iter_mut() {
-                        s = filter.process(s);
-                    }
-                }
-
-                if cfg.de_esser.enabled {
-                    let band = self.de_band.process(s);
-                    let lvl = band.abs();
-                    let c = if lvl > self.de_env { de_att } else { de_rel };
-                    self.de_env = c * self.de_env + (1.0 - c) * lvl;
-                    if self.de_env > de_thr_lin {
-                        let env_db = lin_to_db(self.de_env);
-                        let gr = ((env_db - cfg.de_esser.threshold_db) * 0.9)
-                            .min(cfg.de_esser.max_reduction_db.max(0.0));
-                        // Sadece cızırtı bandını kıs, geri kalan sese dokunma
-                        s -= band * (1.0 - db_to_lin(-gr));
-                    }
-                }
-
-                if cfg.compressor.enabled {
-                    let level = s.abs().max(1e-6);
-                    if level > self.comp_env {
-                        self.comp_env = comp_att * self.comp_env + (1.0 - comp_att) * level;
-                    } else {
-                        self.comp_env = comp_rel * self.comp_env + (1.0 - comp_rel) * level;
-                    }
-                    let env_db = lin_to_db(self.comp_env);
-                    let over = env_db - cfg.compressor.threshold_db;
-                    let slope = 1.0 - 1.0 / cfg.compressor.ratio.max(1.0);
-                    const KNEE: f32 = 6.0; // yumuşak diz: sıkıştırma kademeli başlar
-                    let gr_db = if 2.0 * over < -KNEE {
-                        0.0
-                    } else if 2.0 * over.abs() <= KNEE {
-                        slope * (over + KNEE / 2.0).powi(2) / (2.0 * KNEE)
-                    } else {
-                        slope * over
-                    };
-                    if gr_db > max_gr_db {
-                        max_gr_db = gr_db;
-                    }
-                    s *= db_to_lin(-gr_db);
-                    s *= makeup_lin;
+                for st in order.iter().take(order_len) {
+                    s = self.run_stage(*st, s, &p, cfg, &mut max_gr_db);
                 }
 
                 s *= out_gain;
 
                 if cfg.limiter.enabled {
                     // Yumuşak limiter: tavana yaklaşırken tanh ile sıkıştırır, sert kırpma sesi olmaz
-                    let knee_start = ceiling_lin * 0.7;
+                    let knee_start = ceiling_lin * lim_knee;
                     let a = s.abs();
                     if a > knee_start {
                         let range = ceiling_lin - knee_start;
                         s = s.signum() * (knee_start + range * ((a - knee_start) / range).tanh());
                     }
                     s = s.clamp(-ceiling_lin, ceiling_lin);
+                }
+                if invert {
+                    s = -s;
                 }
             } else {
                 s *= out_gain;
@@ -528,6 +679,7 @@ impl DspProcessor {
                 s = 0.0;
             }
             *sample = s;
+            self.pro.analyzer.push(s);
             let abs_out = s.abs();
             if abs_out > out_peak {
                 out_peak = abs_out;
@@ -552,6 +704,8 @@ impl DspProcessor {
             cpu_load_percent: 0.9,
             latency_ms: 5.3,
             spectrum,
+            band_gr_db: if pro_on { self.pro.take_band_gr() } else { [0.0; 3] },
+            eq_spectrum: self.pro.analyzer.bands(),
         }
     }
 }

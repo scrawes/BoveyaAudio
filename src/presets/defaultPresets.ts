@@ -1,5 +1,44 @@
-import { DspConfig, DspPreset, EqBand } from "../types/dsp";
+import { DspConfig, DspPreset, EqBand, ProConfig } from "../types/dsp";
 
+const band3 = (thresholdDb: number) => ({ thresholdDb, ratio: 2.5, gainDb: 0 });
+
+export const DEFAULT_ORDER = ["eq", "gate", "deesser", "comp", "multiband", "exciter", "warmth", "delay", "reverb"];
+
+const OLD_ORDER = ["gate", "eq", "deesser", "comp", "multiband", "exciter", "warmth", "delay", "reverb"];
+
+export const DEFAULT_PRO: ProConfig = {
+  multiband: {
+    enabled: false, lowHz: 250, highHz: 3500, attackMs: 8, releaseMs: 120,
+    low: band3(-26), mid: band3(-28), high: band3(-32),
+  },
+  warmth: { enabled: false, drive: 0.35, mix: 0.5, mode: "soft" },
+  reverb: { enabled: false, room: 0.35, damping: 0.5, mix: 0.12, preDelayMs: 0 },
+  exciter: { enabled: false, freqHz: 3500, amount: 0.3 },
+  delay: { enabled: false, timeMs: 180, feedback: 0.3, toneHz: 4000, mix: 0.2 },
+  gate: { holdMs: 0, rangeDb: -90 },
+  comp: { kneeDb: 6, mix: 1 },
+  deEsser: { q: 1.5 },
+  limiter: { knee: 0.7 },
+  out: { invert: false },
+  order: DEFAULT_ORDER,
+};
+
+/** Eski kayıtlarda eksik Pro alanlarını varsayılanlarla tamamlar */
+export const withPro = (cfg: DspConfig): DspConfig => {
+  const merge = (def: any, val: any): any => {
+    if (Array.isArray(def)) return Array.isArray(val) ? val : def;
+    if (def && typeof def === "object") {
+      const out: any = {};
+      for (const k of Object.keys(def)) out[k] = merge(def[k], val?.[k]);
+      return out;
+    }
+    return val === undefined ? def : val;
+  };
+  const pro = merge(DEFAULT_PRO, cfg.pro);
+  // Eski varsayılan sıra (gate önde) yeni varsayılana (ekolayzer önde) taşınır; özel sıralar korunur
+  if (pro.order.join() === OLD_ORDER.join()) pro.order = DEFAULT_ORDER;
+  return { ...cfg, pro };
+};
 const band = (
   id: string,
   label: string,
@@ -23,6 +62,7 @@ const base = (over: Partial<DspConfig> & { bands: EqBand[] }): DspConfig => {
     deEsser: { enabled: true, freqHz: 6000, thresholdDb: -32, maxReductionDb: 6 },
     compressor: { enabled: true, thresholdDb: -20, ratio: 3, attackMs: 12, releaseMs: 100, makeupDb: 4 },
     limiter: { enabled: true, ceilingDb: -1 },
+    pro: DEFAULT_PRO,
     ...rest,
   };
 };

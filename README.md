@@ -22,7 +22,7 @@ Boveya Audio, mikrofon girişini gerçek zamanlı işleyerek Discord, OBS, Zoom 
 | Özellik | Açıklama |
 |---|---|
 | Yapay zekâ gürültü engelleme | RNNoise sinir ağı ile klavye, fan ve arka plan gürültüsü bastırılır. Güç ayarlanabilir, ek gecikme yaklaşık 10 ms'dir. |
-| Ses işleme zinciri | High-Pass, AI gürültü engelleme, Noise Gate, 5 bantlı ekolayzer, De-Esser, kompresör ve soft limiter. |
+| Ses işleme zinciri | AI gürültü engelleme, High-Pass, Noise Gate, 5 bantlı ekolayzer, De-Esser, kompresör ve soft limiter. |
 | Otomatik gürültü ölçümü | 3 veya 5 saniyelik ortam ölçümüyle Noise Gate eşiği otomatik ayarlanır. |
 | Profiller | Yayın, Discord ve oyun, erkek ve kadın ses, gürültülü oda, stüdyo vokal ve bypass profilleri hazırdır. Özel profil kaydedilebilir. |
 | Ekran göstergesi | Köşede küçük bir durum göstergesi. 4 stil, 4 köşe, isteğe bağlı işlemci kullanımı. |
@@ -49,9 +49,9 @@ Sihirbaz, ekran göstergesi menüsündeki **Kurulum sihirbazını aç** seçene�
 
 ## Arayüz
 
-| Temizlik | Dinamik | Ekolayzer |
+| Gürültü engelleme | Kompresör | Ekolayzer |
 |---|---|---|
-| ![Temizlik](docs/screenshots/01-temizlik.png) | ![Dinamik](docs/screenshots/03-dinamik.png) | ![Ekolayzer](docs/screenshots/04-ekolayzer.png) |
+| ![Gürültü engelleme](docs/screenshots/01-temizlik.png) | ![Kompresör](docs/screenshots/03-dinamik.png) | ![Ekolayzer](docs/screenshots/04-ekolayzer.png) |
 
 | Ortam ölçümü | Kurulum sihirbazı |
 |---|---|
@@ -76,6 +76,17 @@ cd src-tauri && cargo test
 
 Windows'ta kaynak koddan hızlı derleme için `KURULUM.bat` dosyası kullanılabilir. Betik gerekli araçları denetler, uygulamayı derler ve masaüstüne kısayol oluşturur. Hata durumunda ayrıntılar `kurulum-log.txt` dosyasına yazılır.
 
+### Pro sürümü
+
+Boveya Audio Pro aynı kaynak koddan, `pro` özelliği ile ayrı bir uygulama olarak derlenir. Standart sürümün tüm özelliklerine ek olarak serbest sıralanabilir sinyal zinciri, çok bantlı kompresör, exciter, sıcaklık, eko, oda efekti, daha derin dinamik ayarları, geri al ve yinele ile A/B karşılaştırma içerir.
+
+```bash
+npm run tauri:pro   # (Windows: build-pro.bat çift tıklanabilir)
+# src-tauri/target/release/bundle/nsis altında "Boveya Audio Pro" kurulum dosyası
+```
+
+Pro derlemesi için kaynak: `src-tauri/tauri.pro.conf.json`, `src-tauri/icons-pro/`, `src-tauri/installer/*-pro.bmp`, `.env.pro`, `src/pro/`, `src-tauri/src/pro_dsp.rs`, `src-tauri/src/foreground.rs`.
+
 ### Proje yapısı
 
 | Dizin | İçerik |
@@ -93,6 +104,6 @@ Windows'ta kaynak koddan hızlı derleme için `KURULUM.bat` dosyası kullanıla
 Sürüm etiketi gönderildiğinde GitHub Actions kurulum dosyasını derler ve Releases sayfasına yükler.
 
 ```
-git tag v0.8.3
-git push origin v0.8.3
+git tag v0.9.1
+git push origin v0.9.1
 ```

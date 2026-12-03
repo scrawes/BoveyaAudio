@@ -1,3 +1,4 @@
+import { accent } from "../lib/theme";
 import React, { useEffect, useRef } from "react";
 
 interface VisualizerCanvasProps {
@@ -55,9 +56,9 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
         grad.addColorStop(0, "#a1a1aa");
         grad.addColorStop(1, "#3f3f46");
       } else {
-        grad.addColorStop(0, "#fb923c");
-        grad.addColorStop(0.55, "#f97316");
-        grad.addColorStop(1, "rgba(249, 115, 22, 0.15)");
+        grad.addColorStop(0, accent(1));
+        grad.addColorStop(0.55, accent(0.85));
+        grad.addColorStop(1, accent(0.15));
       }
 
       ctx.fillStyle = grad;

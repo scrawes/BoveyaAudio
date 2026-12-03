@@ -1,3 +1,4 @@
+import { accent } from "../lib/theme";
 import React from "react";
 import { EqBand } from "../types/dsp";
 
@@ -66,12 +67,12 @@ export const EqVisualizer: React.FC<EqVisualizerProps> = ({ bands, enabled }) =>
         />
         <path
           d={areaD}
-          fill={enabled ? "rgba(249, 115, 22, 0.14)" : "rgba(161, 161, 170, 0.08)"}
+          fill={enabled ? accent(0.14) : "rgba(161, 161, 170, 0.08)"}
         />
         <path
           d={pathD}
           fill="none"
-          stroke={enabled ? "#f97316" : "#71717a"}
+          stroke={enabled ? accent() : "#71717a"}
           strokeWidth={2.2}
         />
         {bands.map((band) => {
@@ -83,7 +84,7 @@ export const EqVisualizer: React.FC<EqVisualizerProps> = ({ bands, enabled }) =>
                 cx={cx}
                 cy={cy}
                 r={4.5}
-                fill={enabled ? "#f97316" : "#52525b"}
+                fill={enabled ? accent() : "#52525b"}
                 stroke="#ffffff"
                 strokeWidth={1.5}
               />

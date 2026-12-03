@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ac-300: 253 186 116; --ac-400: 251 146 60; --ac-500: 249 115 22; --ac-600: 234 88 12;
+  --z-100: 244 244 245; --z-200: 228 228 231; --z-300: 212 212 216; --z-400: 161 161 170; --z-500: 113 113 122; --z-600: 82 82 91;
+  --n-950: 13 14 17; --n-900: 20 22 27; --n-850: 27 30 36; --n-800: 36 40 48; --n-700: 50 55 66; --n-600: 75 82 98;
+}
 @layer base {
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -15,7 +20,7 @@ input[type="range"].boveya-slider {
   width: 100%;
   height: 5px;
   border-radius: 999px;
-  background: #242830;
+  background: rgb(var(--n-700));
   outline: none;
   cursor: pointer;
 }
@@ -26,15 +31,15 @@ input[type="range"].boveya-slider::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #f97316;
+  background: rgb(var(--ac-500));
   border: 2px solid #ffffff;
-  box-shadow: 0 0 10px rgba(249, 115, 22, 0.55);
+  box-shadow: 0 0 10px rgb(var(--ac-500) / 0.55);
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
 input[type="range"].boveya-slider::-webkit-slider-thumb:hover {
   transform: scale(1.15);
-  background: #fb923c;
+  background: rgb(var(--ac-400));
 }
 
 input[type="range"].boveya-slider:disabled {

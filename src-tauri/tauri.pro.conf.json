@@ -1,0 +1,39 @@
+{
+  "productName": "Boveya Audio Pro",
+  "mainBinaryName": "BoveyaAudioPro",
+  "identifier": "com.boveya.audio.pro",
+  "build": {
+    "beforeBuildCommand": "npm run build:pro"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Boveya Audio Pro",
+        "width": 1100,
+        "height": 700,
+        "minWidth": 980,
+        "minHeight": 620,
+        "resizable": true,
+        "label": "main",
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "icon": [
+      "icons-pro/32x32.png",
+      "icons-pro/128x128.png",
+      "icons-pro/128x128@2x.png",
+      "icons-pro/icon.icns",
+      "icons-pro/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons-pro/icon.ico",
+        "startMenuFolder": "Boveya Audio Pro",
+        "headerImage": "installer/header-pro.bmp",
+        "sidebarImage": "installer/sidebar-pro.bmp"
+      }
+    }
+  }
+}

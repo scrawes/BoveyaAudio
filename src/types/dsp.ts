@@ -4,7 +4,46 @@ export interface EqBand {
   freq: number;
   gainDb: number;
   q: number;
-  type: "lowshelf" | "peaking" | "highshelf";
+  type: "lowshelf" | "peaking" | "highshelf" | "notch" | "lowpass" | "highpass";
+  enabled?: boolean;
+}
+
+export interface BandComp {
+  thresholdDb: number;
+  ratio: number;
+  gainDb: number;
+}
+
+export type WarmthMode = "soft" | "tube" | "tape" | "hard";
+
+export interface ProConfig {
+  multiband: {
+    enabled: boolean;
+    lowHz: number;
+    highHz: number;
+    attackMs: number;
+    releaseMs: number;
+    low: BandComp;
+    mid: BandComp;
+    high: BandComp;
+  };
+  warmth: { enabled: boolean; drive: number; mix: number; mode: WarmthMode };
+  reverb: { enabled: boolean; room: number; damping: number; mix: number; preDelayMs: number };
+  exciter: { enabled: boolean; freqHz: number; amount: number };
+  delay: { enabled: boolean; timeMs: number; feedback: number; toneHz: number; mix: number };
+  gate: { holdMs: number; rangeDb: number };
+  comp: { kneeDb: number; mix: number };
+  deEsser: { q: number };
+  limiter: { knee: number };
+  out: { invert: boolean };
+  /** Yeniden sıralanabilen modüllerin işlem sırası */
+  order: string[];
+}
+
+export interface AutoRule {
+  id: string;
+  exe: string;
+  presetId: string;
 }
 
 export interface DspConfig {
@@ -48,6 +87,7 @@ export interface DspConfig {
     enabled: boolean;
     ceilingDb: number;
   };
+  pro: ProConfig;
 }
 
 export interface DspPreset {
@@ -77,6 +117,9 @@ export interface TelemetryData {
   cpuLoadPercent: number;
   latencyMs: number;
   spectrum: number[];
+  bandGrDb?: number[];
+  /** Pro: ekolayzer için 64 bantlı canlı frekans analizi (0..1) */
+  eqSpectrum?: number[];
 }
 
 export interface StatusData extends TelemetryData {

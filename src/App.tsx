@@ -5,8 +5,9 @@ import { Slider } from "./components/Slider";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { SetupWizard } from "./components/SetupWizard";
 import { prettyDevice, isVirtualMicOut } from "./lib/deviceName";
-import { DEFAULT_PRESETS } from "./presets/defaultPresets";
+import { DEFAULT_PRESETS, withPro } from "./presets/defaultPresets";
 import {
+  AutoRule,
   DeviceListResponse,
   DspConfig,
   DspPreset,
@@ -19,6 +20,8 @@ import { LevelMeter } from "./components/LevelMeter";
 import { VisualizerCanvas } from "./components/VisualizerCanvas";
 import { DspModuleCard } from "./components/DspModuleCard";
 import { EqVisualizer } from "./components/EqVisualizer";
+import { ProStudio } from "./pro/ProStudio";
+import { IS_PRO } from "./lib/edition";
 
 const isTauriEnv = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -44,11 +47,13 @@ const loadSaved = (): Saved => {
 };
 const SAVED = loadSaved();
 
+type Tab = "clean" | "dynamics" | "eq";
+
 export default function App() {
   const [presets, setPresets] = useState<DspPreset[]>(DEFAULT_PRESETS);
   const [activePresetId, setActivePresetId] = useState<string>(SAVED.presetId ?? DEFAULT_PRESETS[0].id);
   const [config, setConfig] = useState<DspConfig>(
-    SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config
+    withPro(SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config)
   );
   const [overlayStyle, setOverlayStyle] = useState<OverlayStyle>(SAVED.overlayStyle ?? "pill");
   const [overlayCorner, setOverlayCorner] = useState<OverlayCorner>(SAVED.overlayCorner ?? "tr");
@@ -70,7 +75,14 @@ export default function App() {
   };
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
-  const [tab, setTab] = useState<"clean" | "dynamics" | "eq">("clean");
+  const [tab, setTab] = useState<Tab>("clean");
+  const [autoOn, setAutoOn] = useState<boolean>(() => {
+    try { return localStorage.getItem("boveya-pro-auto") === "1"; } catch { return false; }
+  });
+  const [rules, setRules] = useState<AutoRule[]>(() => {
+    try { return JSON.parse(localStorage.getItem("boveya-pro-rules") || "[]"); } catch { return []; }
+  });
+  const [currentExe, setCurrentExe] = useState("");
   const [overlayOn, setOverlayOn] = useState<boolean>(SAVED.overlayOn ?? true);
 
   const [devices, setDevices] = useState<DeviceListResponse>({
@@ -114,7 +126,7 @@ export default function App() {
                 await invoke("start_dsp_engine", {
                   inputId: chosenIn.id,
                   outputId: chosenOut.id,
-                  config: SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config,
+                  config: withPro(SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config),
                 });
                 setIsRunning(true);
               } catch (err) {
@@ -336,8 +348,39 @@ export default function App() {
 
   const handleSelectPreset = (preset: DspPreset) => {
     setActivePresetId(preset.id);
-    setConfig((prev) => ({ ...DEFAULT_PRESETS[0].config, ...JSON.parse(JSON.stringify(preset.config)), mute: prev.mute }));
+    setConfig((prev) => withPro({ ...DEFAULT_PRESETS[0].config, ...JSON.parse(JSON.stringify(preset.config)), mute: prev.mute }));
   };
+
+  const selectRef = useRef(handleSelectPreset);
+  selectRef.current = handleSelectPreset;
+  const presetsRef = useRef(presets);
+  presetsRef.current = presets;
+  const rulesRef = useRef(rules);
+  rulesRef.current = rules;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("boveya-pro-auto", autoOn ? "1" : "0");
+      localStorage.setItem("boveya-pro-rules", JSON.stringify(rules));
+    } catch {}
+  }, [autoOn, rules]);
+
+  // Pro: öndeki uygulamayı izler ve eşleşen kurala göre profili değiştirir
+  useEffect(() => {
+    if (!isTauriEnv()) return;
+    let last = "";
+    const id = window.setInterval(async () => {
+      const exe = await invoke<string | null>("get_foreground_app").catch(() => null);
+      if (!exe || exe === last) return;
+      last = exe;
+      setCurrentExe(exe);
+      if (!autoOn) return;
+      const rule = rulesRef.current.find((r) => r.exe === exe);
+      const preset = rule && presetsRef.current.find((p) => p.id === rule.presetId);
+      if (preset) selectRef.current(preset);
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [autoOn]);
 
   const persistCustom = async (list: DspPreset[]) => {
     if (isTauriEnv()) {
@@ -395,11 +438,11 @@ export default function App() {
   const off = config.masterBypass;
   const fmt = (v: number, d = 1) => (v >= 0 ? `+${v.toFixed(d)}` : v.toFixed(d));
 
-  const tabBtn = (id: "clean" | "dynamics" | "eq", children: React.ReactNode) => (
+  const tabBtn = (id: Tab, children: React.ReactNode) => (
     <button
       key={id}
       onClick={() => startTransition(() => setTab(id))}
-      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold tracking-wide transition ${
+      className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold tracking-wide transition ${
         tab === id
           ? "bg-orange-500 text-white shadow shadow-orange-500/30"
           : "bg-nardo-850 text-zinc-400 hover:text-zinc-100"
@@ -536,7 +579,7 @@ export default function App() {
         </div>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tab, config, off, cal]
+    [tab, config, off, cal, rules, autoOn, presets, currentExe]
   );
 
   return (
@@ -590,89 +633,23 @@ export default function App() {
         onClose={() => setDialog(false)}
       />
 
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-<div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {errorMsg && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-200">
+          <div className="mx-3 mt-3 flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
             <span className="flex-1">{errorMsg}</span>
-            <button className="text-red-300 hover:text-white" onClick={() => setErrorMsg("")}>
-              Kapat
-            </button>
+            <button className="text-red-300 hover:text-white" onClick={() => setErrorMsg("")}>Kapat</button>
           </div>
         )}
-
-        <>
-        <div className="grid shrink-0 grid-cols-12 gap-3">
-          <div className="col-span-5 space-y-2.5 rounded-xl border border-nardo-700 bg-nardo-900/90 p-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                  <Mic className="h-3 w-3 text-orange-400" /> Giriş (Mikrofon)
-                </label>
-                <select
-                  value={selectedInput}
-                                    onChange={(e) => setSelectedInput(e.target.value)}
-                  className="w-full rounded-md border border-nardo-700 bg-nardo-950 px-2 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-orange-500 disabled:opacity-60"
-                >
-                  {devices.inputs.map((d) => (
-                    <option key={d.id} value={d.id}>{prettyDevice(d.name)}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                  <Volume2 className="h-3 w-3 text-orange-400" /> Çıkış (Sanal Mikrofon)
-                </label>
-                <select
-                  value={selectedOutput}
-                                    onChange={(e) => setSelectedOutput(e.target.value)}
-                  className="w-full rounded-md border border-nardo-700 bg-nardo-950 px-2 py-1.5 text-[11px] text-zinc-200 outline-none focus:border-orange-500 disabled:opacity-60"
-                >
-                  {devices.outputs.map((d) => (
-                    <option key={d.id} value={d.id}>{prettyDevice(d.name)}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Slider label="Pre-Amp" valueText={`${fmt(config.inputGainDb)} dB`} min={-18} max={24} step={0.5} accent
-                value={config.inputGainDb} onChange={(v) => setConfig((p) => ({ ...p, inputGainDb: v }))} />
-              <Slider label="Master Out" valueText={`${fmt(config.outputGainDb)} dB`} min={-18} max={18} step={0.5}
-                value={config.outputGainDb} onChange={(v) => setConfig((p) => ({ ...p, outputGainDb: v }))} />
-            </div>
-          </div>
-
-          <div className="col-span-7 space-y-2 rounded-xl border border-nardo-700 bg-nardo-900/90 p-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Sinyal</span>
-              <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                telemetry.gateOpen ? "bg-emerald-500/15 text-emerald-400" : "bg-nardo-800 text-zinc-400"}`}>
-                GATE: {telemetry.gateOpen ? "AÇIK" : "KAPALI"}
-              </span>
-            </div>
-            <VisualizerCanvas spectrum={telemetry.spectrum} isRunning={isRunning} masterBypass={config.masterBypass} />
-            <div className="grid grid-cols-3 gap-3">
-              <LevelMeter label="Input" db={telemetry.inputPeakDb} accentColor="emerald" />
-              <LevelMeter label="Gain Red." db={telemetry.gainReductionDb} inverted accentColor="amber" />
-              <LevelMeter label="Output" db={telemetry.outputPeakDb} accentColor="orange" />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {tabBtn("clean", "Temizlik")}
-          {tabBtn("dynamics", "Dinamik")}
-          {tabBtn("eq", "Ekolayzer")}
-          <span className="ml-auto hidden text-[11px] text-zinc-500 md:block">
-            {presets.find((p) => p.id === activePresetId)?.description}
-          </span>
-        </div>
-
-        {tabContent}
-        </>
-</div>
-      </main>
+        <ProStudio
+          lite={!IS_PRO}
+          config={config} setConfig={setConfig} telemetry={telemetry} isRunning={isRunning} devices={devices}
+          selectedInput={selectedInput} selectedOutput={selectedOutput} onInput={setSelectedInput} onOutput={setSelectedOutput}
+          cal={cal} onCalibrate={calibrateGate}
+          autoOn={autoOn} onAutoToggle={() => setAutoOn((v) => !v)} rules={rules} onRules={setRules}
+          presets={presets} currentExe={currentExe}
+        />
+      </div>
     </div>
   );
 }
