@@ -1,11 +1,13 @@
 mod denoise;
 mod audio_io;
 mod dsp;
+#[allow(dead_code)]
 mod pro_dsp;
 mod foreground;
+mod soundpad;
 
 use audio_io::{
-    enumerate_devices, start_duplex_engine, ActiveStreams, DeviceListResponse,
+    enumerate_devices, start_duplex_engine, start_monitor, ActiveStreams, DeviceListResponse, MonitorStream,
 };
 use dsp::{DspConfig, TelemetryData};
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,8 @@ struct AppState {
     streams: Mutex<Option<ActiveStreams>>,
     overlay: Mutex<(String, String, bool)>, // (stil, köşe, cpu göstergesi)
     usage: Arc<Mutex<(f32, f32)>>, // (cpu %, bellek MB) tüm uygulama süreçleri
+    pad: soundpad::Hub,
+    monitor_stream: Mutex<Option<MonitorStream>>,
 }
 
 const CPU_PILL_W: f64 = 66.0;
@@ -52,12 +56,16 @@ fn overlay_size(style: &str, cpu: bool) -> (f64, f64) {
 fn place_overlay(w: &tauri::WebviewWindow, style: &str, corner: &str, cpu: bool) {
     let (ow, oh) = overlay_size(style, cpu);
     let _ = w.set_size(LogicalSize::new(ow, oh));
-    if let Ok(Some(m)) = w.primary_monitor() {
+    // Pencerenin bulunduğu monitör ve gerçek piksel boyutu kullanılır (DPI ölçeklemesinde kayma olmasın)
+    let mon = w.current_monitor().ok().flatten().or_else(|| w.primary_monitor().ok().flatten());
+    if let Some(m) = mon {
         let scale = m.scale_factor();
         let area = m.work_area(); // görev çubuğunu hariç tutar
         let margin = 10.0 * scale;
-        let wp = ow * scale;
-        let hp = oh * scale;
+        let (wp, hp) = match w.outer_size() {
+            Ok(s) if s.width > 0 && s.height > 0 => (s.width as f64, s.height as f64),
+            _ => (ow * scale, oh * scale),
+        };
         let left = area.position.x as f64;
         let top = area.position.y as f64;
         let right = left + area.size.width as f64;
@@ -66,6 +74,20 @@ fn place_overlay(w: &tauri::WebviewWindow, style: &str, corner: &str, cpu: bool)
         let y = if corner.starts_with('t') { top + margin } else { bottom - hp - margin };
         let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32));
     }
+}
+
+/// Ana pencereyi bulunduğu ekrana sığacak şekilde boyutlandırır (küçük ekran ve yüksek DPI için)
+fn fit_main_window(app: &tauri::App) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(m) = w.current_monitor().ok().flatten().or_else(|| w.primary_monitor().ok().flatten()) else { return };
+    let scale = m.scale_factor();
+    let area = m.work_area();
+    let avail_w = area.size.width as f64 / scale;
+    let avail_h = area.size.height as f64 / scale;
+    let width = (avail_w * 0.94).min(1100.0).max(820.0);
+    let height = (avail_h * 0.94).min(700.0).max(540.0);
+    let _ = w.set_size(LogicalSize::new(width, height));
+    let _ = w.center();
 }
 
 const APP_NAME: &str = if cfg!(feature = "pro") { "Boveya Audio Pro" } else { "Boveya Audio" };
@@ -108,6 +130,7 @@ fn start_dsp_engine(
         &output_id,
         Arc::clone(&state.config),
         Arc::clone(&state.telemetry),
+        Arc::clone(&state.pad.out),
     )?;
     if let Ok(mut active) = state.streams.lock() {
         *active = Some(streams);
@@ -119,6 +142,9 @@ fn start_dsp_engine(
 fn stop_dsp_engine(state: State<'_, AppState>) -> Result<(), String> {
     if let Ok(mut active) = state.streams.lock() {
         *active = None;
+    }
+    if let Ok(mut m) = state.pad.out.lock() {
+        m.stop_all();
     }
     Ok(())
 }
@@ -311,6 +337,139 @@ fn load_profiles() -> Vec<DspPreset> {
         .unwrap_or_default()
 }
 
+// ---------------- Soundpad ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadedSound {
+    duration_secs: f32,
+}
+
+/// Ses dosyasını çözüp belleğe alır (çalmadan önce bir kez yapılır)
+#[tauri::command]
+async fn soundpad_load(id: String, path: String, state: State<'_, AppState>) -> Result<LoadedSound, String> {
+    let sound = tauri::async_runtime::spawn_blocking(move || soundpad::decode_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let duration_secs = sound.duration_secs();
+    if let Ok(mut m) = state.pad.sounds.lock() {
+        m.insert(id, Arc::new(sound));
+    }
+    Ok(LoadedSound { duration_secs })
+}
+
+#[tauri::command]
+fn soundpad_forget(id: String, state: State<'_, AppState>) {
+    if let Ok(mut m) = state.pad.sounds.lock() {
+        m.remove(&id);
+    }
+    if let Ok(mut m) = state.pad.out.lock() {
+        m.stop(&id);
+    }
+    if let Ok(mut m) = state.pad.monitor.lock() {
+        m.stop(&id);
+    }
+}
+
+#[tauri::command]
+fn soundpad_play(id: String, volume: f32, looping: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let sound = state
+        .pad
+        .sounds
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&id).cloned())
+        .ok_or_else(|| "Ses henüz yüklenmedi.".to_string())?;
+    let gain = volume.clamp(0.0, 2.0);
+    let running = state.streams.lock().map(|s| s.is_some()).unwrap_or(false);
+    if running {
+        if let Ok(mut m) = state.pad.out.lock() {
+            m.play(&id, Arc::clone(&sound), gain, looping);
+        }
+    }
+    let monitoring = state.monitor_stream.lock().map(|s| s.is_some()).unwrap_or(false);
+    if monitoring {
+        if let Ok(mut m) = state.pad.monitor.lock() {
+            m.play(&id, sound, gain, looping);
+        }
+    }
+    if !running && !monitoring {
+        return Err("Ses duyulması için motoru başlatın veya kulaklık çıkışını açın.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn soundpad_stop(id: String, state: State<'_, AppState>) {
+    if let Ok(mut m) = state.pad.out.lock() {
+        m.stop(&id);
+    }
+    if let Ok(mut m) = state.pad.monitor.lock() {
+        m.stop(&id);
+    }
+}
+
+#[tauri::command]
+fn soundpad_stop_all(state: State<'_, AppState>) {
+    if let Ok(mut m) = state.pad.out.lock() {
+        m.stop_all();
+    }
+    if let Ok(mut m) = state.pad.monitor.lock() {
+        m.stop_all();
+    }
+}
+
+#[derive(Serialize)]
+struct PlayingPad {
+    id: String,
+    progress: f32,
+}
+
+#[tauri::command]
+fn soundpad_playing(state: State<'_, AppState>) -> Vec<PlayingPad> {
+    let mut seen: Vec<PlayingPad> = Vec::new();
+    for mixer in [&state.pad.out, &state.pad.monitor] {
+        if let Ok(m) = mixer.lock() {
+            for (id, progress) in m.playing() {
+                if !seen.iter().any(|p| p.id == id) {
+                    seen.push(PlayingPad { id, progress });
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// Soundpad ses seviyesi (0..2) ve kulaklık seviyesi aynıdır
+#[tauri::command]
+fn soundpad_set_master(volume: f32, state: State<'_, AppState>) {
+    let v = volume.clamp(0.0, 2.0);
+    if let Ok(mut m) = state.pad.out.lock() {
+        m.master = v;
+    }
+    if let Ok(mut m) = state.pad.monitor.lock() {
+        m.master = v;
+    }
+}
+
+/// Kulaklık çıkışını açar (`output_id` verilirse) ya da kapatır (`None`)
+#[tauri::command]
+fn soundpad_set_monitor(output_id: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(mut s) = state.monitor_stream.lock() {
+        *s = None;
+    }
+    if let Ok(mut m) = state.pad.monitor.lock() {
+        m.stop_all();
+    }
+    if let Some(id) = output_id {
+        let stream = start_monitor(&id, Arc::clone(&state.pad.monitor))?;
+        if let Ok(mut s) = state.monitor_stream.lock() {
+            *s = Some(stream);
+        }
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = AppState {
@@ -319,6 +478,8 @@ pub fn run() {
         streams: Mutex::new(None),
         overlay: Mutex::new(("pill".into(), "tr".into(), false)),
         usage: Arc::new(Mutex::new((0.0, 0.0))),
+        pad: soundpad::Hub::new(),
+        monitor_stream: Mutex::new(None),
     };
 
     let mut builder = tauri::Builder::default();
@@ -332,6 +493,12 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder
+            .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
     builder
         .manage(state)
@@ -382,6 +549,7 @@ pub fn run() {
             )
             .title(format!("{} Overlay", APP_NAME))
             .inner_size(ow, oh)
+            .min_inner_size(16.0, 16.0)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -392,6 +560,7 @@ pub fn run() {
             .build()?;
             let _ = overlay.set_ignore_cursor_events(true);
             place_overlay(&overlay, "pill", "tr", false);
+            fit_main_window(app);
             spawn_usage_monitor(app.state::<AppState>().usage.clone());
             Ok(())
         })
@@ -418,6 +587,14 @@ pub fn run() {
             save_profiles,
             load_profiles,
             get_foreground_app,
+            soundpad_load,
+            soundpad_forget,
+            soundpad_play,
+            soundpad_stop,
+            soundpad_stop_all,
+            soundpad_playing,
+            soundpad_set_master,
+            soundpad_set_monitor,
         ])
         .run(tauri::generate_context!())
         .expect("Boveya Audio başlatılırken hata oluştu");

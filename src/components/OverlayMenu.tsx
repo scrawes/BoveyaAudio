@@ -36,10 +36,10 @@ export const OverlayMenu: React.FC<Props> = (p) => {
   }, []);
 
   const toggle = (v: boolean, set: (b: boolean) => void, label: string) => (
-    <button onClick={() => set(!v)} className="flex w-full items-center justify-between py-1 text-xs text-zinc-300">
+    <button onClick={() => set(!v)} className="flex w-full items-center justify-between gap-3 py-1 text-left text-[12.5px] text-zinc-200">
       {label}
-      <span className={`relative inline-flex h-4 w-7 rounded-full transition ${v ? "bg-orange-500" : "bg-nardo-700"}`}>
-        <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition ${v ? "left-3.5" : "left-0.5"}`} />
+      <span className={`relative inline-flex h-[18px] w-8 shrink-0 rounded-full transition ${v ? "bg-orange-500" : "bg-white/10"}`}>
+        <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-all ${v ? "left-[17px] bg-nardo-950" : "left-[3px] bg-zinc-400"}`} />
       </span>
     </button>
   );
@@ -49,28 +49,26 @@ export const OverlayMenu: React.FC<Props> = (p) => {
       <button
         onClick={() => setOpen((o) => !o)}
         title="Overlay ve ayarlar"
-        className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-          p.on ? "border-orange-500/50 bg-orange-500/10 text-orange-300" : "border-nardo-700 bg-nardo-850 text-zinc-400 hover:text-zinc-200"
-        }`}
+        aria-label="Overlay ve ayarlar"
+        className={`rounded-lg p-2 transition ${p.on ? "bg-orange-500/15 text-orange-300" : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"}`}
       >
-        <PictureInPicture2 className="h-3.5 w-3.5" />
-        <span className="hidden lg:inline">Overlay</span>
+        <PictureInPicture2 className="h-4 w-4" />
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-64 space-y-3 rounded-xl border border-nardo-700 bg-nardo-900 p-3 shadow-2xl shadow-black/60">
+        <div className="absolute right-0 top-full z-50 mt-2 w-72 space-y-4 rounded-2xl border border-white/[0.08] bg-nardo-900 p-4 shadow-2xl shadow-black/60">
           {toggle(p.on, p.onOn, "Overlay göster")}
           {toggle(p.cpu, p.onCpu, "CPU (işlem gücü) göstergesi ekle")}
 
           <div>
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Stil</div>
+            <div className="mb-1.5 text-[12px] text-zinc-500">Stil</div>
             <div className="grid grid-cols-2 gap-2">
               {STYLES.map((s) => (
                 <button
                   key={s.id}
                   onClick={() => p.onStyle(s.id)}
-                  className={`rounded-lg border p-2 text-left transition ${
-                    p.style === s.id ? "border-orange-500 bg-orange-500/10" : "border-nardo-700 hover:border-nardo-600"
+                  className={`rounded-xl border p-2 text-left transition ${
+                    p.style === s.id ? "border-orange-500/60 bg-orange-500/10" : "border-white/[0.07] hover:border-white/20"
                   }`}
                 >
                   <div className="mb-1 flex h-6 items-center justify-center gap-1 rounded-full bg-black/70">{s.preview}</div>
@@ -81,14 +79,14 @@ export const OverlayMenu: React.FC<Props> = (p) => {
           </div>
 
           <div>
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Konum</div>
-            <div className="grid h-14 grid-cols-2 gap-1.5 rounded-lg border border-nardo-700 bg-nardo-950 p-1.5">
+            <div className="mb-1.5 text-[12px] text-zinc-500">Konum</div>
+            <div className="grid h-14 grid-cols-2 gap-1.5 rounded-xl border border-white/[0.07] bg-black/25 p-1.5">
               {CORNERS.map((c) => (
                 <button
                   key={c}
                   onClick={() => p.onCorner(c)}
                   className={`flex items-center rounded text-[10px] transition ${c.endsWith("l") ? "justify-start pl-1.5" : "justify-end pr-1.5"} ${
-                    p.corner === c ? "bg-orange-500/20 text-orange-300" : "text-zinc-600 hover:bg-nardo-800"
+                    p.corner === c ? "bg-orange-500/20 text-orange-300" : "text-zinc-500 hover:bg-white/[0.05]"
                   }`}
                 >
                   {{ tl: "Sol üst", tr: "Sağ üst", bl: "Sol alt", br: "Sağ alt" }[c]}
@@ -97,13 +95,13 @@ export const OverlayMenu: React.FC<Props> = (p) => {
             </div>
           </div>
 
-          <div className="border-t border-nardo-700 pt-2">
+          <div className="border-t border-white/[0.07] pt-3">
             <button onClick={() => { setOpen(false); window.dispatchEvent(new Event("boveya-open-setup")); }}
-              className="mb-1 w-full rounded-md border border-nardo-700 bg-nardo-950 py-1.5 text-xs font-semibold text-zinc-200 hover:border-orange-500">
+              className="mb-1 w-full rounded-full bg-white/[0.07] py-1.5 text-[12.5px] text-zinc-100 transition hover:bg-white/[0.12]">
               Kurulum sihirbazını aç
             </button>
             {toggle(p.autoStart, p.onAutoStart, "Uygulama açıldığında motoru başlat")}
-            <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
               Pencereyi kapatınca uygulama sistem tepsisine küçülür ve çalışmaya devam eder. Tamamen kapatmak için tepsi simgesine sağ tıkla → Çıkış.
             </p>
           </div>

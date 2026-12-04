@@ -56,3 +56,12 @@ body {
 .pro-led {
   box-shadow: 0 0 0 3px rgb(var(--ac-500) / 0.12), 0 0 10px rgb(var(--ac-500) / 0.55);
 }
+
+/* Overlay penceresi: saydam zemin, pencereyi tam doldurur */
+html.overlay-mode, html.overlay-mode body, html.overlay-mode #root {
+  background: transparent !important;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}

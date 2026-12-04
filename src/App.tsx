@@ -20,8 +20,10 @@ import { LevelMeter } from "./components/LevelMeter";
 import { VisualizerCanvas } from "./components/VisualizerCanvas";
 import { DspModuleCard } from "./components/DspModuleCard";
 import { EqVisualizer } from "./components/EqVisualizer";
-import { ProStudio } from "./pro/ProStudio";
-import { IS_PRO } from "./lib/edition";
+import { Studio } from "./studio/Studio";
+import { Soundpad } from "./soundpad/Soundpad";
+import { useSoundpad } from "./soundpad/useSoundpad";
+import { View } from "./components/Header";
 
 const isTauriEnv = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -48,6 +50,27 @@ const loadSaved = (): Saved => {
 const SAVED = loadSaved();
 
 type Tab = "clean" | "dynamics" | "eq";
+
+/** Açılış animasyonu: logo belirir, halkalar yayılır, sonra ekran açılır. */
+const Splash: React.FC = () => {
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setGone(true), 1350);
+    return () => clearTimeout(t);
+  }, []);
+  if (gone) return null;
+  return (
+    <div aria-hidden className="splash pointer-events-none fixed inset-0 z-[100] flex flex-col items-center justify-center bg-nardo-950">
+      <div className="relative flex h-28 w-28 items-center justify-center">
+        <span className="splash-ring absolute inset-0 rounded-full border border-orange-400/60" />
+        <span className="splash-ring r2 absolute inset-0 rounded-full border border-orange-400/40" />
+        <img src="/logo.svg" alt="" className="splash-logo h-16 w-16 rounded-2xl" draggable={false} />
+      </div>
+      <div className="mt-6 text-[15px] tracking-wide text-zinc-200"><b className="font-semibold">Boveya</b> <span className="text-zinc-400">Audio</span></div>
+      <div className="mt-5 h-[2px] w-28 overflow-hidden rounded bg-white/10"><div className="splash-bar h-full bg-orange-400" /></div>
+    </div>
+  );
+};
 
 export default function App() {
   const [presets, setPresets] = useState<DspPreset[]>(DEFAULT_PRESETS);
@@ -76,6 +99,16 @@ export default function App() {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [tab, setTab] = useState<Tab>("clean");
+  const [view, setView] = useState<View>("studio");
+  const sp = useSoundpad(() => setConfig((p) => ({ ...p, mute: !p.mute })));
+  const [fit, setFit] = useState(1);
+  useEffect(() => {
+    // Arayüz 1100×700 tasarım boyutuna göre ölçeklenir: küçük pencerede küçülür, büyük ekranda büyür
+    const calc = () => setFit(Math.max(0.74, Math.min(1.35, Math.min(window.innerWidth / 1100, window.innerHeight / 700))));
+    calc();
+    window.addEventListener("resize", calc);
+    return () => window.removeEventListener("resize", calc);
+  }, []);
   const [autoOn, setAutoOn] = useState<boolean>(() => {
     try { return localStorage.getItem("boveya-pro-auto") === "1"; } catch { return false; }
   });
@@ -181,9 +214,11 @@ export default function App() {
     } catch {}
   }, [config, activePresetId, selectedInput, selectedOutput, overlayOn, overlayStyle, overlayCorner, overlayCpu, autoStart]);
 
+  const configRef = useRef(config);
+  configRef.current = config;
   useEffect(() => {
     const timer = setInterval(async () => {
-      if (!isRunning) return;
+      if (!isRunning || document.hidden) return;
       if (isTauriEnv()) {
         try {
           const data = await invoke<TelemetryData>("get_telemetry");
@@ -192,6 +227,7 @@ export default function App() {
         } catch {}
       }
       simPhaseRef.current += 0.16;
+      const config = configRef.current;
       const t = simPhaseRef.current;
       const rawLevel = -24 + Math.sin(t) * 9 + Math.cos(t * 2.3) * 4;
       const inDb = Math.max(-60, Math.min(0, rawLevel + config.inputGainDb));
@@ -227,7 +263,7 @@ export default function App() {
     }, 50);
 
     return () => clearInterval(timer);
-  }, [isRunning, config]);
+  }, [isRunning]);
 
   const refreshDevices = async () => {
     if (!isTauriEnv()) return;
@@ -254,8 +290,11 @@ export default function App() {
     }
   }, [selectedInput, selectedOutput]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [starting, setStarting] = useState(false);
   const handleToggleEngine = async () => {
     const next = !isRunning;
+    if (next) setStarting(true);
+    const t0 = Date.now();
     if (isTauriEnv()) {
       try {
         if (next) {
@@ -271,8 +310,15 @@ export default function App() {
         console.error("DSP motor hatası:", err);
         setErrorMsg(String(err));
         setIsRunning(false);
+        setStarting(false);
         return false;
       }
+    }
+    // Animasyon fark edilsin diye çok hızlı açılsa da kısa süre göster
+    if (next) {
+      const wait = 450 - (Date.now() - t0);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      setStarting(false);
     }
     setErrorMsg("");
     setIsRunning(next);
@@ -370,6 +416,7 @@ export default function App() {
     if (!isTauriEnv()) return;
     let last = "";
     const id = window.setInterval(async () => {
+      if (document.hidden) return;
       const exe = await invoke<string | null>("get_foreground_app").catch(() => null);
       if (!exe || exe === last) return;
       last = exe;
@@ -583,9 +630,13 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-nardo-950 text-zinc-100">
+    <div className="flex flex-col overflow-hidden bg-nardo-950 text-zinc-100" style={{ zoom: fit, width: `${100 / fit}vw`, height: `${100 / fit}vh` }}>
+      <Splash />
       <Header
+        view={view}
+        onView={setView}
         isRunning={isRunning}
+        starting={starting}
         masterBypass={config.masterBypass}
         presets={presets}
         activePresetId={activePresetId}
@@ -641,14 +692,16 @@ export default function App() {
             <button className="text-red-300 hover:text-white" onClick={() => setErrorMsg("")}>Kapat</button>
           </div>
         )}
-        <ProStudio
-          lite={!IS_PRO}
+        <div className={view === "studio" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+        <Studio
           config={config} setConfig={setConfig} telemetry={telemetry} isRunning={isRunning} devices={devices}
           selectedInput={selectedInput} selectedOutput={selectedOutput} onInput={setSelectedInput} onOutput={setSelectedOutput}
           cal={cal} onCalibrate={calibrateGate}
           autoOn={autoOn} onAutoToggle={() => setAutoOn((v) => !v)} rules={rules} onRules={setRules}
           presets={presets} currentExe={currentExe}
         />
+        </div>
+        {view === "soundpad" && <Soundpad sp={sp} outputs={devices.outputs} engineOn={isRunning} prettyDevice={prettyDevice} />}
       </div>
     </div>
   );

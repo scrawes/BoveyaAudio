@@ -53,13 +53,7 @@
     <li><a href="#deesser">De-Esser</a></li>
     <li><a href="#kompresor">Kompresör</a></li>
     <li><a href="#limiter">Soft Limiter</a></li>
-  </ul>
-  <h2>Pro sürümü</h2>
-  <ul>
-    <li><a href="#pro">Boveya Audio Pro</a></li>
-    <li><a href="#pro-arayuz">Stüdyo arayüzü</a></li>
-    <li><a href="#pro-moduller">Pro modülleri</a></li>
-    <li><a href="#pro-profil">Otomatik profil</a></li>
+    <li><a href="#otomatik-profil">Otomatik profil</a></li>
   </ul>
   <h2>Referans</h2>
   <ul>
@@ -407,89 +401,10 @@
   <p>Limiter yaklaşık tavanın %70'inden itibaren sinyali yumuşatmaya başlar. Tavan değeri çok düşük ayarlanırsa ses genel olarak sıkışmış duyulur.</p>
 </section>
 
-<!-- ============ PRO ============ -->
-<section id="pro">
-  <h2>Boveya Audio Pro</h2>
-  <p>Boveya Audio Pro, stüdyo tarzı bir arayüzle çalışan gelişmiş sürümdür. Ayrı bir uygulama olarak kurulur; grafit ve şampanya tonlu kendi simgesine, kendi ayar ve profil klasörüne sahiptir. Standart sürümdeki tüm modüller Pro'da da bulunur ve hepsi daha geniş ayar aralıklarıyla sunulur.</p>
-  <div class="note"><strong>Not.</strong> Pro ve standart sürüm aynı sanal mikrofonu kullanır. İkisini aynı anda çalıştırmak yerine birini seçin.</div>
-</section>
-
-<section id="pro-arayuz">
-  <h2>Stüdyo arayüzü</h2>
-  <figure class="shot"><img src="screenshots/12-pro-studio.png" width="1650" height="1050" alt="Boveya Audio Pro stüdyo arayüzü" loading="lazy"><figcaption>Sinyal zinciri solda, modül editörü ortada, ölçerler sağda.</figcaption></figure>
-  <p>Pro arayüzü üç bölümden oluşur.</p>
-  <ul>
-    <li><strong>Sinyal zinciri (sol).</strong> Tüm modüller işlem sırasıyla listelenir. Her satırdaki anahtar modülü açıp kapatır; satıra tıklamak modülü ortadaki editörde açar. Ayrıca giriş ve çıkış cihazları burada seçilir.</li>
-    <li><strong>Modül editörü (orta).</strong> Seçili modülün tüm ayarları, açıklamasıyla birlikte burada yer alır. Ekolayzer için etkileşimli bir frekans eğrisi bulunur.</li>
-    <li><strong>Ölçerler (sağ).</strong> Giriş ve çıkış seviyesi tepe tutmalı ölçerle, kazanç azaltma ayrı bir ölçerle gösterilir. Çok bantlı kompresör açıksa her bandın azaltması ayrıca izlenir. Altta spektrum, gecikme ve işlemci kullanımı yer alır; Pre-Amp ve Master Out kaydırıcıları buradadır.</li>
-  </ul>
-  <h3>Modül sırasını değiştirme</h3>
-  <p>Gate'den oda efektine kadar olan dokuz modülün sırası serbestçe değiştirilebilir. Satırı sürükleyip bırakın ya da satırın üzerine gelince beliren yukarı ve aşağı oklarını kullanın. Örneğin kompresörü ekolayzerden önce çalıştırarak ton ayarının dinamikleri etkilemesini engelleyebilirsiniz. AI gürültü engelleme ve High-Pass her zaman en başta, limiter her zaman en sonda çalışır; böylece çıkış tavanı hiçbir sırada aşılmaz.</p>
-  <h3>Geri al, yinele ve A/B</h3>
-  <p><em>Geri al</em> ve <em>Yinele</em> düğmeleri son 80 ayar değişikliği arasında gezinir. <em>A/B</em> düğmesi iki ayar seti arasında anında geçiş yapar: ilk bastığınızda B, mevcut ayarın kopyası olur; sonra birinde değişiklik yapıp diğerine geçerek iki ayarı karşılaştırabilirsiniz.</p>
-</section>
-
-<section id="pro-moduller">
-  <h2>Pro modülleri ve ek ayarlar</h2>
-  <p>Aşağıdaki modüller yalnızca Pro'da bulunur; ayrıca standart modüllerin bazı ek ayarları da Pro'da açılır.</p>
-
-  <h3>Ekolayzer (10 bant, serbest tür)</h3>
-  <p>Her bant için frekans, kazanç, Q ve tür ayrı ayrı seçilir. Çan, alçak raf, yüksek raf, notch, high-pass ve low-pass türleri vardır. Noktaları eğri üzerinde sürükleyerek frekans ve kazancı, fare tekerleğiyle Q değerini değiştirebilirsiniz. Bir bandı silmeden devre dışı bırakmak için <em>Etkin</em> kutusunu kaldırın. Kazanç aralığı ±18 dB'dir.</p>
-
-  <h3>Çok bantlı kompresör</h3>
-  <p>Sesi alt, orta ve üst olmak üzere üç frekans bandına ayırır ve her bandı kendi eşiği, oranı ve kazancıyla işler. Yalnızca sorunlu bölge kontrol altına alınır; örneğin mikrofona yaklaşınca şişen alt frekanslar sıkıştırılırken parlaklık korunur.</p>
-  <div class="table-wrap"><table class="params"><thead><tr><th>Ayar</th><th>Aralık</th><th>Açıklama</th></tr></thead><tbody>
-    <tr><td>Alt / üst kesişim</td><td>100 – 800 Hz / 2 – 8 kHz</td><td>Bantlar arasındaki sınırlar.</td></tr>
-    <tr><td>Attack / Release</td><td>1 – 60 ms / 20 – 400 ms</td><td>Üç bant için ortak süreler.</td></tr>
-    <tr><td>Eşik (her bant)</td><td>−60 ile 0 dB</td><td>Bandın sıkıştırılmaya başladığı seviye.</td></tr>
-    <tr><td>Oran (her bant)</td><td>1:1 – 10:1</td><td>1:1'de bant sıkıştırılmaz.</td></tr>
-    <tr><td>Kazanç (her bant)</td><td>−12 ile +12 dB</td><td>Bandın sıkıştırma sonrası seviyesi; ton ayarı için de kullanılır.</td></tr>
-  </tbody></table></div>
-
-  <h3>Exciter</h3>
-  <p>Seçilen frekansın üstündeki bölgeden harmonikler üretip sese ekler. Boğuk duyulan mikrofonlarda netlik ve parlaklık sağlar.</p>
-  <div class="table-wrap"><table class="params"><thead><tr><th>Ayar</th><th>Aralık</th><th>Açıklama</th></tr></thead><tbody>
-    <tr><td>Başlangıç frekansı</td><td>1,5 – 9 kHz</td><td>Harmoniklerin üretildiği bölgenin alt sınırı.</td></tr>
-    <tr><td>Miktar</td><td>%0 – %100</td><td>Eklenen harmonik miktarı.</td></tr>
-  </tbody></table></div>
-
-  <h3>Sıcaklık</h3>
-  <p>Sese doyum (saturation) uygular. Dört mod farklı karakterler verir: <em>Yumuşak</em> temiz ve hafif, <em>Lamba</em> çift harmonikli sıcak, <em>Teyp</em> doyum ve yumuşak üst frekans, <em>Sert</em> belirgin kırpma. <em>Doyum</em> etkinin şiddetini, <em>Karışım</em> işlenmiş sesin oranını belirler.</p>
-
-  <h3>Eko</h3>
-  <p>Sesi belirlenen süre sonra tekrarlar. Tone ayarı her tekrarın parlaklığını düşürerek daha doğal bir yankı verir.</p>
-  <div class="table-wrap"><table class="params"><thead><tr><th>Ayar</th><th>Aralık</th><th>Açıklama</th></tr></thead><tbody>
-    <tr><td>Süre</td><td>20 – 1000 ms</td><td>Tekrarlar arasındaki süre.</td></tr>
-    <tr><td>Feedback</td><td>%0 – %90</td><td>Kaç kez tekrarlanacağı.</td></tr>
-    <tr><td>Tone</td><td>0,5 – 12 kHz</td><td>Tekrarların parlaklık sınırı.</td></tr>
-    <tr><td>Seviye</td><td>%0 – %100</td><td>Yankının toplam sese katkısı.</td></tr>
-  </tbody></table></div>
-
-  <h3>Oda efekti</h3>
-  <p>Sese kısa bir oda yankısı ekler. <em>Pre-delay</em>, yankı başlamadan önceki bekleme süresidir; konuşma netliğini korur. Seviye düşük tutulmalıdır.</p>
-  <div class="table-wrap"><table class="params"><thead><tr><th>Ayar</th><th>Aralık</th><th>Açıklama</th></tr></thead><tbody>
-    <tr><td>Oda</td><td>%0 – %100</td><td>Yankının uzunluğu.</td></tr>
-    <tr><td>Sönüm</td><td>%0 – %100</td><td>Yüksek frekansların sönme hızı.</td></tr>
-    <tr><td>Pre-delay</td><td>0 – 200 ms</td><td>Yankının başlamadan önceki gecikmesi.</td></tr>
-    <tr><td>Seviye</td><td>%0 – %60</td><td>Yankının toplam sese katkısı.</td></tr>
-  </tbody></table></div>
-
-  <h3>Standart modüllerin Pro'ya özel ayarları</h3>
-  <div class="table-wrap"><table class="params"><thead><tr><th>Ayar</th><th>Aralık</th><th>Açıklama</th></tr></thead><tbody>
-    <tr><td>Gate · Hold</td><td>0 – 1000 ms</td><td>Eşik altına inildikten sonra kapının açık kalma süresi. Cümle aralarında kesilmeyi önler.</td></tr>
-    <tr><td>Gate · Range</td><td>−90 ile −6 dB</td><td>Kapı kapalıyken uygulanan azaltma. −90 dB tam sessizliktir; daha yüksek değer doğal bir taban bırakır.</td></tr>
-    <tr><td>Kompresör · Knee</td><td>0 – 24 dB</td><td>Sıkıştırmanın eşikte ne kadar yumuşak başladığı.</td></tr>
-    <tr><td>Kompresör · Mix</td><td>%0 – %100</td><td>%100 normal sıkıştırmadır. Daha düşük değer paralel sıkıştırma uygular: doğal dinamikler korunur, ses yine de dolgunlaşır.</td></tr>
-    <tr><td>De-Esser · Q</td><td>0,5 – 4</td><td>Düşük değer daha geniş bir frekans bölgesini işler.</td></tr>
-    <tr><td>Limiter · Knee</td><td>%30 – %95</td><td>Limiter'ın tavanın hangi oranında devreye girmeye başlayacağı.</td></tr>
-    <tr><td>Çıkış · Faz çevir</td><td>Açık / kapalı</td><td>Sinyal polaritesini ters çevirir. İki mikrofon birlikte kullanılırken faz sorunlarını giderir.</td></tr>
-  </tbody></table></div>
-  <p>Varsayılan sıra: gate → ekolayzer → de-esser → kompresör → çok bantlı kompresör → exciter → sıcaklık → eko → oda efekti → Master Out → limiter. Bu sıra istediğiniz gibi değiştirilebilir.</p>
-</section>
-
-<section id="pro-profil">
+<!-- ============ OTOMATİK PROFİL ============ -->
+<section id="otomatik-profil">
   <h2>Uygulama bazlı otomatik profil</h2>
-  <p>Farklı uygulamalar farklı ayarlar ister: oyunda güçlü bir kompresör, toplantıda daha doğal bir ton gibi. Otomatik profil, öndeki uygulamayı izler ve kurala bağlı profili kendiliğinden yükler. Özellik hem standart hem Pro sürümde, sinyal yolunun altındaki <em>Otomatik profil</em> bölümündedir.</p>
+  <p>Farklı uygulamalar farklı ayarlar ister: oyunda güçlü bir kompresör, toplantıda daha doğal bir ton gibi. Otomatik profil, öndeki uygulamayı izler ve kurala bağlı profili kendiliğinden yükler. Özellik, sinyal yolunun altındaki <em>Otomatik profil</em> bölümündedir.</p>
   <ol class="steps">
     <li><strong>Kural ekleyin.</strong> Uygulamanın dosya adını (örneğin <code>discord.exe</code>) yazın ve bir profil seçin. <em>Öndekini yakala</em> düğmesine basıp 5 saniye içinde hedef uygulamaya geçerseniz ad otomatik doldurulur.</li>
     <li><strong>Özelliği açın.</strong> Bölümün sağ üstündeki anahtarı etkinleştirin.</li>

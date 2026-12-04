@@ -1,5 +1,26 @@
 # Sürüm notları
 
+## 0.9.5
+- Yeni: açılış animasyonu (logo, yayılan halkalar, yükleme çubuğu)
+- Yeni: "Motoru başlat" düğmesinde dönen yükleme göstergesi, açılınca parlama ve üst çubukta ışık geçişi
+- Hareket azaltma ayarı açık olan sistemlerde animasyonlar kapanır
+
+## 0.9.4
+- Yeni: genel "Mikrofonu sustur" kısayolu (Soundpad sayfasının altından atanır); oyun veya başka uygulama açıkken de çalışır
+- Performans: pencere tepsiye küçültüldüğünde veya gizlendiğinde ölçer, Soundpad ve otomatik profil yoklamaları durur
+- Performans: ölçer zamanlayıcısı artık her ayar değişikliğinde yeniden kurulmuyor
+- Düzeltme: profil ve kurulum sihirbazı pencereleri Esc tuşuyla kapanıyor
+
+## 0.9.3
+- Pro sürümü kaldırıldı: tek uygulama, tüm özellikler herkeste (ekolayzer, otomatik profil, ölçerler)
+- Yeni: Soundpad. Üst çubuktaki Stüdyo / Soundpad sekmesiyle ayrı bir panel olarak açılır
+- Soundpad: ses dosyası ekleme (diyalog veya sürükle-bırak), pad başına ses seviyesi, renk, döngü ve kısayol tuşu
+- Soundpad: sesler sanal mikrofona karışır; "Kulaklıktan da dinle" ile kendi kulaklığında duyabilirsin; "Hepsini durdur" ve genel durdurma tuşu
+- Yeni üst çubuk: modern özel başlık çubuğu, sekmeler, profil seçici, kaydet/sıfırla/bypass düğmeleri, pencere denetimleri
+- Overlay: boyutlandırma hataları giderildi, renkler yeni palete uyduruldu, çok monitörlü ve yüksek DPI konumlandırma düzeltildi
+- Pencere: ekran küçükse açılışta sığdırılır, arayüz pencereye göre otomatik ölçeklenir (en az 820×540)
+- Renk tutarsızlıkları giderildi: yeşil, kırmızı, sarı ve mavi tonları tüm uygulamada aynı palete bağlandı
+
 ## 0.9.2
 - Standart sürümün arayüzü Pro ile aynı tasarıma geçti: grafit ve şampanya palet, döner düğmeler, sinyal yolu, LED ölçerler
 - Standart sürüm: Pro'daki detaylı ekolayzer (canlı analiz, hazır ayarlar) ve uygulama bazlı otomatik profil artık standart sürümde de var

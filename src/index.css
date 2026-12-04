@@ -32,7 +32,7 @@ input[type="range"].boveya-slider::-webkit-slider-thumb {
   height: 14px;
   border-radius: 50%;
   background: rgb(var(--ac-500));
-  border: 2px solid #ffffff;
+  border: 2px solid rgb(var(--z-100));
   box-shadow: 0 0 10px rgb(var(--ac-500) / 0.55);
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
@@ -52,3 +52,27 @@ input[type="range"].boveya-slider:disabled {
   to { opacity: 1; transform: none; }
 }
 .view-enter { animation: boveya-view-in 180ms ease-out both; }
+
+/* Açılış ekranı */
+@keyframes boveya-splash-out { 0%,70% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@keyframes boveya-logo-in { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: none; } }
+@keyframes boveya-ring { from { opacity: 0.55; transform: scale(0.6); } to { opacity: 0; transform: scale(2.1); } }
+@keyframes boveya-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.splash { animation: boveya-splash-out 1300ms ease-in forwards; }
+.splash-logo { animation: boveya-logo-in 520ms cubic-bezier(.2,.8,.2,1) both; }
+.splash-ring { animation: boveya-ring 1200ms ease-out infinite; }
+.splash-ring.r2 { animation-delay: 400ms; }
+.splash-bar { transform-origin: left; animation: boveya-bar 1100ms ease-in-out both; }
+
+/* Motor başlatma */
+@keyframes boveya-spin { to { transform: rotate(360deg); } }
+@keyframes boveya-burst { 0% { box-shadow: 0 0 0 0 rgb(var(--ac-400) / 0.55); } 100% { box-shadow: 0 0 0 16px rgb(var(--ac-400) / 0); } }
+@keyframes boveya-sweep { from { transform: translateX(-100%); opacity: 1; } to { transform: translateX(100%); opacity: 0; } }
+.engine-spin { animation: boveya-spin 800ms linear infinite; }
+.engine-burst { animation: boveya-burst 800ms ease-out 1; }
+.engine-sweep { animation: boveya-sweep 900ms ease-out 1 both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .splash { animation-duration: 300ms; }
+  .splash-logo, .splash-ring, .splash-bar, .engine-spin, .engine-burst, .engine-sweep { animation: none; }
+}

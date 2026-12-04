@@ -30,6 +30,12 @@ export const SetupWizard: React.FC<Props> = (p) => {
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [p.onClose]);
+
+  useEffect(() => {
     if (p.open) { setStep(0); setMsg(""); setErr(""); }
   }, [p.open]);
 

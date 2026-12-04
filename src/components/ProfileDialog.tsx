@@ -28,6 +28,13 @@ export const ProfileDialog: React.FC<Props> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!open) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open, onClose]);
+
+  useEffect(() => {
     if (open) {
       setName(defaultName);
       setTimeout(() => inputRef.current?.select(), 30);

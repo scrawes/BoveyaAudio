@@ -25,6 +25,7 @@ Boveya Audio, mikrofon girişini gerçek zamanlı işleyerek Discord, OBS, Zoom 
 | Ses işleme zinciri | AI gürültü engelleme, High-Pass, Noise Gate, 5 bantlı ekolayzer, De-Esser, kompresör ve soft limiter. |
 | Otomatik gürültü ölçümü | 3 veya 5 saniyelik ortam ölçümüyle Noise Gate eşiği otomatik ayarlanır. |
 | Profiller | Yayın, Discord ve oyun, erkek ve kadın ses, gürültülü oda, stüdyo vokal ve bypass profilleri hazırdır. Özel profil kaydedilebilir. |
+| Soundpad | Ses efektlerini ve kısa kayıtları kısayol tuşlarıyla çalar. Sesler sanal mikrofona karışır, istenirse kulaklıktan da duyulur. |
 | Ekran göstergesi | Köşede küçük bir durum göstergesi. 4 stil, 4 köşe, isteğe bağlı işlemci kullanımı. |
 | Arka planda çalışma | Pencere kapatıldığında sistem tepsisine küçülür. Tepsi simgesinden çıkış yapılır. |
 | Kurulum sihirbazı | İlk açılışta mikrofon seçimi ve sanal mikrofon kurulumunu yönlendirir. |
@@ -76,17 +77,6 @@ cd src-tauri && cargo test
 
 Windows'ta kaynak koddan hızlı derleme için `KURULUM.bat` dosyası kullanılabilir. Betik gerekli araçları denetler, uygulamayı derler ve masaüstüne kısayol oluşturur. Hata durumunda ayrıntılar `kurulum-log.txt` dosyasına yazılır.
 
-### Pro sürümü
-
-Boveya Audio Pro aynı kaynak koddan, `pro` özelliği ile ayrı bir uygulama olarak derlenir. Standart sürümün tüm özelliklerine ek olarak serbest sıralanabilir sinyal zinciri, çok bantlı kompresör, exciter, sıcaklık, eko, oda efekti, daha derin dinamik ayarları, geri al ve yinele ile A/B karşılaştırma içerir.
-
-```bash
-npm run tauri:pro   # (Windows: build-pro.bat çift tıklanabilir)
-# src-tauri/target/release/bundle/nsis altında "Boveya Audio Pro" kurulum dosyası
-```
-
-Pro derlemesi için kaynak: `src-tauri/tauri.pro.conf.json`, `src-tauri/icons-pro/`, `src-tauri/installer/*-pro.bmp`, `.env.pro`, `src/pro/`, `src-tauri/src/pro_dsp.rs`, `src-tauri/src/foreground.rs`.
-
 ### Proje yapısı
 
 | Dizin | İçerik |
@@ -94,6 +84,7 @@ Pro derlemesi için kaynak: `src-tauri/tauri.pro.conf.json`, `src-tauri/icons-pr
 | `src/` | Arayüz (React, TypeScript, Tailwind CSS) |
 | `src-tauri/src/dsp.rs` | Ses işleme zinciri |
 | `src-tauri/src/denoise.rs` | RNNoise tabanlı gürültü engelleme |
+| `src-tauri/src/soundpad.rs` | Soundpad çözümleme ve karıştırıcı |
 | `src-tauri/src/audio_io.rs` | Cihaz listeleme ve ses akışları (cpal, WASAPI) |
 | `src-tauri/src/lib.rs` | Uygulama çekirdeği, sistem tepsisi ve ekran göstergesi |
 | `src-tauri/installer/` | Windows kurulum sihirbazı görselleri |
@@ -104,6 +95,6 @@ Pro derlemesi için kaynak: `src-tauri/tauri.pro.conf.json`, `src-tauri/icons-pr
 Sürüm etiketi gönderildiğinde GitHub Actions kurulum dosyasını derler ve Releases sayfasına yükler.
 
 ```
-git tag v0.9.1
-git push origin v0.9.1
+git tag v0.9.5
+git push origin v0.9.5
 ```

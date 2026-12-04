@@ -84,7 +84,7 @@ export const Overlay: React.FC = () => {
       <div style={w} className={`${shell} gap-1.5 px-2.5`}>
         {Dot}
         <span className="select-none text-[10px] font-semibold text-zinc-100">
-          Boveya<span className="font-normal text-zinc-400">Audio</span>
+          Boveya <span className="font-normal text-zinc-400">Audio</span>
         </span>
         <span className={`select-none text-[9px] font-bold ${textCls}`}>{label}</span>
         <div className="ml-auto h-1 w-6 overflow-hidden rounded-full bg-zinc-700">
@@ -111,7 +111,7 @@ export const Overlay: React.FC = () => {
   // Sağ köşelerde durum hapı ekran kenarında kalır, CPU hapı onun soluna gelir
   const dir = st.corner.endsWith("r") ? "flex-row-reverse" : "flex-row";
   return (
-    <div className={`flex h-screen w-screen items-center gap-1.5 ${dir}`}>
+    <div className={`flex h-full w-full items-center gap-1.5 p-px ${dir}`}>
       {status}
       {cpuPill}
     </div>

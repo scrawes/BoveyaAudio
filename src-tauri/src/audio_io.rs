@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use crate::denoise::Denoiser;
 use crate::dsp::{DspConfig, DspProcessor, TelemetryData};
+use crate::soundpad::SharedMixer;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,11 +171,13 @@ fn build_output<T>(
     cfg: &cpal::StreamConfig,
     ring: Ring,
     in_rate: f32,
+    pad: SharedMixer,
 ) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = cfg.channels as usize;
+    let out_rate = cfg.sample_rate.0 as f32;
     // Giriş ve çıkış örnekleme hızı farklıysa doğrusal interpolasyonla dönüştürür.
     let step = in_rate / cfg.sample_rate.0 as f32;
     let prime = (in_rate * 0.010) as usize; // 10 ms: küçük zamanlama farklarında çıtırtı olmasın
@@ -195,6 +198,8 @@ where
                         return;
                     }
                 };
+                // Soundpad sesleri işlenmiş mikrofon sesinin üzerine karıştırılır
+                let mut pad_g = pad.try_lock().ok();
                 if !primed && q.len() >= prime {
                     primed = true;
                 }
@@ -215,7 +220,8 @@ where
                         frac = 0.0;
                         0.0
                     };
-                    let out = T::from_sample(sample);
+                    let pad_s = pad_g.as_mut().map(|m| m.next(out_rate)).unwrap_or(0.0);
+                    let out = T::from_sample((sample + pad_s).clamp(-1.0, 1.0));
                     for ch in frame.iter_mut() {
                         *ch = out;
                     }
@@ -232,6 +238,7 @@ pub fn start_duplex_engine(
     output_id: &str,
     config: Arc<Mutex<DspConfig>>,
     telemetry: Arc<Mutex<TelemetryData>>,
+    pad: SharedMixer,
 ) -> Result<ActiveStreams, String> {
     let host = cpal::default_host();
 
@@ -272,10 +279,10 @@ pub fn start_duplex_engine(
     let out_fmt = out_cfg.sample_format();
     let out_stream_cfg: cpal::StreamConfig = out_cfg.into();
     let out_stream = match out_fmt {
-        SampleFormat::F32 => build_output::<f32>(&out_device, &out_stream_cfg, ring, in_rate),
-        SampleFormat::I16 => build_output::<i16>(&out_device, &out_stream_cfg, ring, in_rate),
-        SampleFormat::U16 => build_output::<u16>(&out_device, &out_stream_cfg, ring, in_rate),
-        SampleFormat::I32 => build_output::<i32>(&out_device, &out_stream_cfg, ring, in_rate),
+        SampleFormat::F32 => build_output::<f32>(&out_device, &out_stream_cfg, ring, in_rate, pad),
+        SampleFormat::I16 => build_output::<i16>(&out_device, &out_stream_cfg, ring, in_rate, pad),
+        SampleFormat::U16 => build_output::<u16>(&out_device, &out_stream_cfg, ring, in_rate, pad),
+        SampleFormat::I32 => build_output::<i32>(&out_device, &out_stream_cfg, ring, in_rate, pad),
         other => Err(format!("Desteklenmeyen çıkış formatı: {other:?}")),
     }?;
 
@@ -286,4 +293,57 @@ pub fn start_duplex_engine(
         _in_stream: in_stream,
         _out_stream: out_stream,
     })
+}
+
+/// Soundpad seslerini kulaklığa/hoparlöre veren ikinci çıkış akışı
+pub struct MonitorStream {
+    _stream: cpal::Stream,
+}
+unsafe impl Send for MonitorStream {}
+
+fn build_monitor<T>(device: &cpal::Device, cfg: &cpal::StreamConfig, mixer: SharedMixer) -> Result<cpal::Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let channels = cfg.channels as usize;
+    let rate = cfg.sample_rate.0 as f32;
+    device
+        .build_output_stream(
+            cfg,
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                let mut g = mixer.try_lock().ok();
+                for frame in data.chunks_mut(channels.max(1)) {
+                    let s = g.as_mut().map(|m| m.next(rate)).unwrap_or(0.0).clamp(-1.0, 1.0);
+                    let v = T::from_sample(s);
+                    for ch in frame.iter_mut() {
+                        *ch = v;
+                    }
+                }
+            },
+            |err| eprintln!("Boveya Audio kulaklık akışı hatası: {err}"),
+            None,
+        )
+        .map_err(|e| format!("Kulaklık çıkışı açılamadı: {e}"))
+}
+
+pub fn start_monitor(output_id: &str, mixer: SharedMixer) -> Result<MonitorStream, String> {
+    let host = cpal::default_host();
+    let dev = host
+        .output_devices()
+        .ok()
+        .and_then(|d| find_device(d, "out", output_id))
+        .or_else(|| host.default_output_device())
+        .ok_or_else(|| "Kulaklık için çıkış aygıtı bulunamadı.".to_string())?;
+    let cfg = dev.default_output_config().map_err(|e| format!("Çıkış ayarı okunamadı: {e}"))?;
+    let fmt = cfg.sample_format();
+    let scfg: cpal::StreamConfig = cfg.into();
+    let stream = match fmt {
+        SampleFormat::F32 => build_monitor::<f32>(&dev, &scfg, mixer),
+        SampleFormat::I16 => build_monitor::<i16>(&dev, &scfg, mixer),
+        SampleFormat::U16 => build_monitor::<u16>(&dev, &scfg, mixer),
+        SampleFormat::I32 => build_monitor::<i32>(&dev, &scfg, mixer),
+        other => Err(format!("Desteklenmeyen çıkış formatı: {other:?}")),
+    }?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(MonitorStream { _stream: stream })
 }
