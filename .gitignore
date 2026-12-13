@@ -17,3 +17,4 @@ BoveyaAudio.exe
 BoveyaAudio.ico
 kurulum-log.txt
 src-tauri/gen/
+*.zip
