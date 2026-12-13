@@ -50,14 +50,17 @@ export const ProfileDialog: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
-        className="w-full max-w-sm space-y-3 rounded-xl border border-nardo-700 bg-nardo-900 p-4 shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="pro-plate w-full max-w-sm space-y-3.5 bg-nardo-900 p-5 shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
-          <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200">
+          <h3 className="pro-title text-[19px] text-zinc-100">{title}</h3>
+          <button onClick={onClose} aria-label="Kapat" className="rounded-md p-1 text-zinc-500 hover:text-zinc-200">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -69,19 +72,19 @@ export const ProfileDialog: React.FC<Props> = ({
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
           placeholder="Profil adı"
-          className="w-full rounded-lg border border-nardo-700 bg-nardo-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-orange-500"
+          className="w-full rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-orange-500/60"
         />
         <button
           onClick={submit}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-orange-500 py-2 text-sm font-semibold text-white hover:bg-orange-400"
+          className="flex w-full items-center justify-center gap-2 rounded-full bg-orange-500 py-2 text-[13px] font-medium text-nardo-950 transition hover:bg-orange-400"
         >
           <Save className="h-4 w-4" /> Yeni profil olarak kaydet
         </button>
 
         {activeCustomName && (
-          <div className="space-y-2 border-t border-nardo-700 pt-3">
-            <p className="text-[11px] text-zinc-500">
-              Seçili özel profil: <span className="text-zinc-300">{activeCustomName}</span>
+          <div className="space-y-2.5 border-t border-white/[0.07] pt-3">
+            <p className="text-[11.5px] text-zinc-500">
+              Seçili özel profil: <span className="text-zinc-200">{activeCustomName}</span>
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -89,7 +92,7 @@ export const ProfileDialog: React.FC<Props> = ({
                   onUpdate();
                   onClose();
                 }}
-                className="rounded-lg border border-nardo-700 bg-nardo-850 py-1.5 text-xs text-zinc-200 hover:border-orange-500"
+                className="rounded-full border border-white/[0.08] bg-white/[0.05] py-1.5 text-xs text-zinc-200 transition hover:border-orange-500/50 hover:bg-white/[0.09]"
               >
                 Üzerine yaz (Güncelle)
               </button>
@@ -98,7 +101,7 @@ export const ProfileDialog: React.FC<Props> = ({
                   onDelete();
                   onClose();
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 py-1.5 text-xs text-red-300 hover:bg-red-500/20"
+                className="flex items-center justify-center gap-1.5 rounded-full border border-red-500/35 bg-red-500/10 py-1.5 text-xs text-red-300 transition hover:bg-red-500/20"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Sil
               </button>

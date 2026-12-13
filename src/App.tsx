@@ -1,10 +1,11 @@
-import React, { startTransition, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Mic, Volume2, ShieldCheck, AlertTriangle } from "lucide-react";
-import { Slider } from "./components/Slider";
+import { AlertTriangle } from "lucide-react";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { SetupWizard } from "./components/SetupWizard";
+import { Header, View } from "./components/Header";
 import { prettyDevice, isVirtualMicOut } from "./lib/deviceName";
+import { resetTelemetry, setTelemetry } from "./lib/telemetryStore";
 import { DEFAULT_PRESETS, withPro } from "./presets/defaultPresets";
 import {
   AutoRule,
@@ -15,15 +16,9 @@ import {
   OverlayStyle,
   TelemetryData,
 } from "./types/dsp";
-import { Header } from "./components/Header";
-import { LevelMeter } from "./components/LevelMeter";
-import { VisualizerCanvas } from "./components/VisualizerCanvas";
-import { DspModuleCard } from "./components/DspModuleCard";
-import { EqVisualizer } from "./components/EqVisualizer";
 import { Studio } from "./studio/Studio";
 import { Soundpad } from "./soundpad/Soundpad";
 import { useSoundpad } from "./soundpad/useSoundpad";
-import { View } from "./components/Header";
 
 const isTauriEnv = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -49,25 +44,47 @@ const loadSaved = (): Saved => {
 };
 const SAVED = loadSaved();
 
-type Tab = "clean" | "dynamics" | "eq";
+const stripDevicePrefix = (prefix: string, id?: string): string | undefined => {
+  if (!id) return undefined;
+  const m = id.match(new RegExp(`^${prefix}-\\d+-(.+)$`));
+  return m ? m[1] : undefined;
+};
 
-/** Açılış animasyonu: logo belirir, halkalar yayılır, sonra ekran açılır. */
+const matchSavedDevice = (
+  list: DeviceListResponse["inputs"],
+  prefix: "in" | "out",
+  savedId?: string
+) => {
+  if (!savedId) return undefined;
+  const exact = list.find((d) => d.id === savedId);
+  if (exact) return exact;
+  const name = stripDevicePrefix(prefix, savedId);
+  return name ? list.find((d) => d.name === name) : undefined;
+};
+
+/** Zarif ve hızlı açılış ekranı */
 const Splash: React.FC = () => {
   const [gone, setGone] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setGone(true), 1350);
+    const t = setTimeout(() => setGone(true), 760);
     return () => clearTimeout(t);
   }, []);
   if (gone) return null;
   return (
     <div aria-hidden className="splash pointer-events-none fixed inset-0 z-[100] flex flex-col items-center justify-center bg-nardo-950">
-      <div className="relative flex h-28 w-28 items-center justify-center">
-        <span className="splash-ring absolute inset-0 rounded-full border border-orange-400/60" />
-        <span className="splash-ring r2 absolute inset-0 rounded-full border border-orange-400/40" />
-        <img src="/logo.svg" alt="" className="splash-logo h-16 w-16 rounded-2xl" draggable={false} />
+      <div className="relative flex h-24 w-24 items-center justify-center">
+        <span className="splash-ring absolute inset-0 rounded-full border border-orange-400/55" />
+        <span className="splash-ring r2 absolute inset-0 rounded-full border border-orange-400/35" />
+        <img src="/logo.svg" alt="" className="splash-logo h-14 w-14 rounded-2xl shadow-lg shadow-black/50" draggable={false} />
       </div>
-      <div className="mt-6 text-[15px] tracking-wide text-zinc-200"><b className="font-semibold">Boveya</b> <span className="text-zinc-400">Audio</span></div>
-      <div className="mt-5 h-[2px] w-28 overflow-hidden rounded bg-white/10"><div className="splash-bar h-full bg-orange-400" /></div>
+      <div className="mt-5 flex items-center gap-2 text-[15px] tracking-tight text-zinc-100">
+        <b className="font-semibold">Boveya</b>
+        <span className="font-light text-zinc-400">Audio</span>
+        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-orange-300">v1.0.1</span>
+      </div>
+      <div className="mt-4 h-[2px] w-24 overflow-hidden rounded-full bg-white/10">
+        <div className="splash-bar h-full bg-orange-400" />
+      </div>
     </div>
   );
 };
@@ -75,7 +92,7 @@ const Splash: React.FC = () => {
 export default function App() {
   const [presets, setPresets] = useState<DspPreset[]>(DEFAULT_PRESETS);
   const [activePresetId, setActivePresetId] = useState<string>(SAVED.presetId ?? DEFAULT_PRESETS[0].id);
-  const [config, setConfig] = useState<DspConfig>(
+  const [config, setConfig] = useState<DspConfig>(() =>
     withPro(SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config)
   );
   const [overlayStyle, setOverlayStyle] = useState<OverlayStyle>(SAVED.overlayStyle ?? "pill");
@@ -83,6 +100,7 @@ export default function App() {
   const [overlayCpu, setOverlayCpu] = useState<boolean>(SAVED.overlayCpu ?? false);
   const [autoStart, setAutoStart] = useState<boolean>(SAVED.autoStart ?? false);
   const [dialog, setDialog] = useState(false);
+
   const SETUP_KEY = "boveya-setup-v1";
   const [wizard, setWizard] = useState<boolean>(() => {
     try { return isTauriEnv() && !localStorage.getItem(SETUP_KEY); } catch { return false; }
@@ -92,23 +110,25 @@ export default function App() {
     window.addEventListener("boveya-open-setup", open);
     return () => window.removeEventListener("boveya-open-setup", open);
   }, []);
-  const closeWizard = () => {
+  const closeWizard = useCallback(() => {
     try { localStorage.setItem(SETUP_KEY, "1"); } catch { /* yoksay */ }
     setWizard(false);
-  };
+  }, []);
+
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
-  const [tab, setTab] = useState<Tab>("clean");
   const [view, setView] = useState<View>("studio");
-  const sp = useSoundpad(() => setConfig((p) => ({ ...p, mute: !p.mute })));
+  const onToggleMute = useCallback(() => setConfig((p) => ({ ...p, mute: !p.mute })), []);
+  const sp = useSoundpad(onToggleMute, view === "soundpad");
+
   const [fit, setFit] = useState(1);
   useEffect(() => {
-    // Arayüz 1100×700 tasarım boyutuna göre ölçeklenir: küçük pencerede küçülür, büyük ekranda büyür
     const calc = () => setFit(Math.max(0.74, Math.min(1.35, Math.min(window.innerWidth / 1100, window.innerHeight / 700))));
     calc();
     window.addEventListener("resize", calc);
     return () => window.removeEventListener("resize", calc);
   }, []);
+
   const [autoOn, setAutoOn] = useState<boolean>(() => {
     try { return localStorage.getItem("boveya-pro-auto") === "1"; } catch { return false; }
   });
@@ -125,64 +145,65 @@ export default function App() {
   const [selectedInput, setSelectedInput] = useState<string>(SAVED.input ?? "default-in");
   const [selectedOutput, setSelectedOutput] = useState<string>(SAVED.output ?? "default-out");
 
-  const [telemetry, setTelemetry] = useState<TelemetryData>({
-    inputPeakDb: -48,
-    outputPeakDb: -46,
-    gainReductionDb: 0,
-    gateOpen: false,
-    cpuLoadPercent: 0.8,
-    latencyMs: 5.3,
-    spectrum: new Array(32).fill(0.05),
-  });
-
   const simPhaseRef = useRef<number>(0);
+  const configRef = useRef(config);
+  configRef.current = config;
 
   useEffect(() => {
     const init = async () => {
-      if (isTauriEnv()) {
-        try {
-          const devList = await invoke<DeviceListResponse>("list_audio_devices");
-          if (devList.inputs.length > 0) {
-            setDevices(devList);
-            const defIn = devList.inputs.find((d) => d.isDefault) || devList.inputs[0];
-            const defOut = devList.outputs.find((d) => d.isDefault) || devList.outputs[0];
-            // Önce son kullanılan cihazlar; yoksa varsayılan mikrofon + sanal kablo (varsa)
-            const savedIn = devList.inputs.find((d) => d.id === SAVED.input);
-            const savedOut = devList.outputs.find((d) => d.id === SAVED.output);
-            const cable = devList.outputs.find((d) => isVirtualMicOut(d.name) || /voicemeeter/i.test(d.name));
-            const chosenIn = savedIn || defIn;
-            const chosenOut = savedOut || cable || defOut;
-            if (chosenIn) setSelectedInput(chosenIn.id);
-            if (chosenOut) setSelectedOutput(chosenOut.id);
-            if (SAVED.autoStart && chosenIn && chosenOut) {
-              try {
-                await invoke("start_dsp_engine", {
-                  inputId: chosenIn.id,
-                  outputId: chosenOut.id,
-                  config: withPro(SAVED.config ? { ...DEFAULT_PRESETS[0].config, ...SAVED.config } : DEFAULT_PRESETS[0].config),
-                });
-                setIsRunning(true);
-              } catch (err) {
-                setErrorMsg(String(err));
-              }
+      if (!isTauriEnv()) return;
+      try {
+        const devList = await invoke<DeviceListResponse>("list_audio_devices");
+        if (devList.inputs.length > 0) {
+          setDevices(devList);
+          const defIn = devList.inputs.find((d) => d.isDefault) || devList.inputs[0];
+          const defOut = devList.outputs.find((d) => d.isDefault) || devList.outputs[0];
+          const savedIn = matchSavedDevice(devList.inputs, "in", SAVED.input);
+          const savedOut = matchSavedDevice(devList.outputs, "out", SAVED.output);
+          const cable = devList.outputs.find((d) => isVirtualMicOut(d.name) || /voicemeeter/i.test(d.name));
+          const chosenIn = savedIn || defIn;
+          const chosenOut = savedOut || cable || defOut;
+          if (chosenIn) setSelectedInput(chosenIn.id);
+          if (chosenOut) setSelectedOutput(chosenOut.id);
+          if (SAVED.autoStart && chosenIn && chosenOut) {
+            try {
+              await invoke("start_dsp_engine", {
+                inputId: chosenIn.id,
+                outputId: chosenOut.id,
+                config: configRef.current,
+              });
+              setIsRunning(true);
+            } catch (err) {
+              setErrorMsg(String(err));
             }
           }
-          const saved = await invoke<DspPreset[]>("load_profiles");
-          if (saved && saved.length > 0) {
-            setPresets([...DEFAULT_PRESETS, ...saved]);
-          }
-        } catch (err) {
-          console.warn("Tauri cihaz listesi alınamadı:", err);
         }
+        const saved = await invoke<DspPreset[]>("load_profiles");
+        if (saved && saved.length > 0) {
+          setPresets([...DEFAULT_PRESETS, ...saved]);
+        }
+      } catch (err) {
+        console.warn("Tauri cihaz listesi alınamadı:", err);
       }
     };
     init();
   }, []);
 
+  // Ayarları ses motoruna rAF ile birleştirerek gönder (60Hz tavan)
+  const rafCfgRef = useRef<number | null>(null);
   useEffect(() => {
-    if (isTauriEnv()) {
-      invoke("update_dsp_config", { config }).catch(() => {});
-    }
+    if (!isTauriEnv()) return;
+    if (rafCfgRef.current !== null) cancelAnimationFrame(rafCfgRef.current);
+    rafCfgRef.current = requestAnimationFrame(() => {
+      rafCfgRef.current = null;
+      invoke("update_dsp_config", { config: configRef.current }).catch(() => {});
+    });
+    return () => {
+      if (rafCfgRef.current !== null) {
+        cancelAnimationFrame(rafCfgRef.current);
+        rafCfgRef.current = null;
+      }
+    };
   }, [config]);
 
   useEffect(() => {
@@ -197,28 +218,46 @@ export default function App() {
     }
   }, [overlayStyle, overlayCorner, overlayCpu]);
 
+  // Ayarları disk/localStorage'a 300ms gecikmeli kaydet
+  const savePayloadRef = useRef<Saved>({});
+  savePayloadRef.current = {
+    config,
+    presetId: activePresetId,
+    input: selectedInput,
+    output: selectedOutput,
+    overlayOn,
+    overlayStyle,
+    overlayCorner,
+    overlayCpu,
+    autoStart,
+  };
   useEffect(() => {
-    try {
-      const data: Saved = {
-        config,
-        presetId: activePresetId,
-        input: selectedInput,
-        output: selectedOutput,
-        overlayOn,
-        overlayStyle,
-        overlayCorner,
-        overlayCpu,
-        autoStart,
-      };
-      localStorage.setItem(LS_KEY, JSON.stringify(data));
-    } catch {}
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem(LS_KEY, JSON.stringify(savePayloadRef.current));
+      } catch {}
+    }, 300);
+    return () => window.clearTimeout(t);
   }, [config, activePresetId, selectedInput, selectedOutput, overlayOn, overlayStyle, overlayCorner, overlayCpu, autoStart]);
 
-  const configRef = useRef(config);
-  configRef.current = config;
   useEffect(() => {
+    const flush = () => {
+      try {
+        localStorage.setItem(LS_KEY, JSON.stringify(savePayloadRef.current));
+      } catch {}
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+  }, []);
+
+  // Telemetri yoklaması yalnızca external store'u günceller — App yeniden çizilmez
+  useEffect(() => {
+    if (!isRunning) {
+      resetTelemetry();
+      return;
+    }
     const timer = setInterval(async () => {
-      if (!isRunning || document.hidden) return;
+      if (document.hidden) return;
       if (isTauriEnv()) {
         try {
           const data = await invoke<TelemetryData>("get_telemetry");
@@ -227,19 +266,19 @@ export default function App() {
         } catch {}
       }
       simPhaseRef.current += 0.16;
-      const config = configRef.current;
+      const cfg = configRef.current;
       const t = simPhaseRef.current;
       const rawLevel = -24 + Math.sin(t) * 9 + Math.cos(t * 2.3) * 4;
-      const inDb = Math.max(-60, Math.min(0, rawLevel + config.inputGainDb));
-      const gateOpen = !config.gate.enabled || inDb >= config.gate.thresholdDb;
+      const inDb = Math.max(-60, Math.min(0, rawLevel + cfg.inputGainDb));
+      const gateOpen = !cfg.gate.enabled || inDb >= cfg.gate.thresholdDb;
       const gr =
-        !config.masterBypass && config.compressor.enabled && gateOpen && inDb > config.compressor.thresholdDb
-          ? (inDb - config.compressor.thresholdDb) * (1 - 1 / config.compressor.ratio)
+        !cfg.masterBypass && cfg.compressor.enabled && gateOpen && inDb > cfg.compressor.thresholdDb
+          ? (inDb - cfg.compressor.thresholdDb) * (1 - 1 / cfg.compressor.ratio)
           : 0;
       const outDb = gateOpen
         ? Math.min(
-            config.limiter.enabled ? config.limiter.ceilingDb : 0,
-            inDb - gr + (config.compressor.enabled ? config.compressor.makeupDb : 0) + config.outputGainDb
+            cfg.limiter.enabled ? cfg.limiter.ceilingDb : 0,
+            inDb - gr + (cfg.compressor.enabled ? cfg.compressor.makeupDb : 0) + cfg.outputGainDb
           )
         : -60;
 
@@ -256,7 +295,7 @@ export default function App() {
         outputPeakDb: outDb,
         gainReductionDb: gr,
         gateOpen,
-        cpuLoadPercent: 0.9,
+        cpuLoadPercent: 0.8,
         latencyMs: 5.3,
         spectrum,
       });
@@ -265,15 +304,19 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isRunning]);
 
-  const refreshDevices = async () => {
+  const refreshDevices = useCallback(async () => {
     if (!isTauriEnv()) return;
     try {
       const devList = await invoke<DeviceListResponse>("list_audio_devices");
-      if (devList.inputs.length > 0) setDevices(devList);
+      if (devList.inputs.length > 0) {
+        setDevices(devList);
+        setSelectedInput((cur) => matchSavedDevice(devList.inputs, "in", cur)?.id ?? devList.inputs.find((d) => d.isDefault)?.id ?? devList.inputs[0].id);
+        setSelectedOutput((cur) => matchSavedDevice(devList.outputs, "out", cur)?.id ?? devList.outputs.find((d) => d.isDefault)?.id ?? devList.outputs[0]?.id ?? cur);
+      }
     } catch (err) {
       setErrorMsg(String(err));
     }
-  };
+  }, []);
 
   // Motor çalışırken giriş/çıkış değişirse kesintisiz yeniden bağlan
   const firstDev = useRef(true);
@@ -283,7 +326,7 @@ export default function App() {
       return;
     }
     if (isRunning && isTauriEnv()) {
-      invoke("start_dsp_engine", { inputId: selectedInput, outputId: selectedOutput, config }).catch((err) => {
+      invoke("start_dsp_engine", { inputId: selectedInput, outputId: selectedOutput, config: configRef.current }).catch((err) => {
         setErrorMsg(String(err));
         setIsRunning(false);
       });
@@ -291,7 +334,7 @@ export default function App() {
   }, [selectedInput, selectedOutput]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [starting, setStarting] = useState(false);
-  const handleToggleEngine = async () => {
+  const handleToggleEngine = useCallback(async () => {
     const next = !isRunning;
     if (next) setStarting(true);
     const t0 = Date.now();
@@ -301,7 +344,7 @@ export default function App() {
           await invoke("start_dsp_engine", {
             inputId: selectedInput,
             outputId: selectedOutput,
-            config,
+            config: configRef.current,
           });
         } else {
           await invoke("stop_dsp_engine");
@@ -314,16 +357,15 @@ export default function App() {
         return false;
       }
     }
-    // Animasyon fark edilsin diye çok hızlı açılsa da kısa süre göster
     if (next) {
-      const wait = 450 - (Date.now() - t0);
+      const wait = 360 - (Date.now() - t0);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       setStarting(false);
     }
     setErrorMsg("");
     setIsRunning(next);
     return true;
-  };
+  }, [isRunning, selectedInput, selectedOutput]);
 
   const wizardFinish = async () => {
     const vOut = devices.outputs.find((d) => isVirtualMicOut(d.name));
@@ -333,7 +375,7 @@ export default function App() {
     if (isTauriEnv()) {
       try {
         if (isRunning) await invoke("stop_dsp_engine");
-        await invoke("start_dsp_engine", { inputId: selectedInput, outputId: outId, config });
+        await invoke("start_dsp_engine", { inputId: selectedInput, outputId: outId, config: configRef.current });
         setErrorMsg("");
         setIsRunning(true);
       } catch (err) {
@@ -350,7 +392,7 @@ export default function App() {
     msg: "",
   });
 
-  const calibrateGate = async (seconds: 3 | 5) => {
+  const calibrateGate = useCallback(async (seconds: 3 | 5) => {
     if (cal.active) return;
     setCal({ active: true, progress: 0, msg: "" });
     if (!isRunning) {
@@ -377,25 +419,24 @@ export default function App() {
       setCal({ active: false, progress: 0, msg: "Ölçüm alınamadı. Mikrofon girişini kontrol edin." });
       return;
     }
-    // Ani sesleri (tık, öksürük) saymamak için %90'lık dilim; üstüne güvenlik payı
     samples.sort((a, b) => a - b);
     const noise = samples[Math.floor(samples.length * 0.9)];
     const thr = Math.round(Math.max(-70, Math.min(-20, noise + 5)));
-    set("gate", { enabled: true, thresholdDb: thr });
+    setConfig((p) => ({ ...p, gate: { ...p.gate, enabled: true, thresholdDb: thr } }));
     setCal({
       active: false,
       progress: 1,
       msg:
         noise > -25
-          ? `Ortam gürültüsü yüksek (${noise.toFixed(0)} dB). Gate eşiği ${thr} dB olarak ayarlandı. Daha iyi sonuç için gürültü kaynağını azaltmanız önerilir.`
+          ? `Ortam gürültüsü yüksek (${noise.toFixed(0)} dB). Gate eşiği ${thr} dB olarak ayarlandı.`
           : `Ortam seviyesi ${noise.toFixed(0)} dB ölçüldü. Gate eşiği ${thr} dB olarak ayarlandı.`,
     });
-  };
+  }, [cal.active, isRunning, handleToggleEngine]);
 
-  const handleSelectPreset = (preset: DspPreset) => {
+  const handleSelectPreset = useCallback((preset: DspPreset) => {
     setActivePresetId(preset.id);
     setConfig((prev) => withPro({ ...DEFAULT_PRESETS[0].config, ...JSON.parse(JSON.stringify(preset.config)), mute: prev.mute }));
-  };
+  }, []);
 
   const selectRef = useRef(handleSelectPreset);
   selectRef.current = handleSelectPreset;
@@ -411,12 +452,13 @@ export default function App() {
     } catch {}
   }, [autoOn, rules]);
 
-  // Pro: öndeki uygulamayı izler ve eşleşen kurala göre profili değiştirir
+  // Ön plandaki uygulamayı izler; otomatik profil açıksa pencere gizliyken de çalışır
   useEffect(() => {
     if (!isTauriEnv()) return;
     let last = "";
     const id = window.setInterval(async () => {
-      if (document.hidden) return;
+      const hasRules = autoOn && rulesRef.current.length > 0;
+      if (document.hidden && !hasRules) return;
       const exe = await invoke<string | null>("get_foreground_app").catch(() => null);
       if (!exe || exe === last) return;
       last = exe;
@@ -425,7 +467,7 @@ export default function App() {
       const rule = rulesRef.current.find((r) => r.exe === exe);
       const preset = rule && presetsRef.current.find((p) => p.id === rule.presetId);
       if (preset) selectRef.current(preset);
-    }, 1500);
+    }, autoOn ? 2000 : 1500);
     return () => window.clearInterval(id);
   }, [autoOn]);
 
@@ -468,166 +510,10 @@ export default function App() {
   };
 
   const activeCustomMic = presets.find((p) => p.id === activePresetId && p.id.startsWith("custom-"));
-
-  const updateBandGain = (bandId: string, gainDb: number) => {
-    setConfig((prev) => ({
-      ...prev,
-      eq: {
-        ...prev.eq,
-        bands: prev.eq.bands.map((b) => (b.id === bandId ? { ...b, gainDb } : b)),
-      },
-    }));
-  };
-
-
-  const set = <K extends keyof DspConfig>(key: K, patch: Partial<DspConfig[K]>) =>
-    setConfig((p) => ({ ...p, [key]: { ...(p[key] as object), ...patch } }));
-  const off = config.masterBypass;
-  const fmt = (v: number, d = 1) => (v >= 0 ? `+${v.toFixed(d)}` : v.toFixed(d));
-
-  const tabBtn = (id: Tab, children: React.ReactNode) => (
-    <button
-      key={id}
-      onClick={() => startTransition(() => setTab(id))}
-      className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold tracking-wide transition ${
-        tab === id
-          ? "bg-orange-500 text-white shadow shadow-orange-500/30"
-          : "bg-nardo-850 text-zinc-400 hover:text-zinc-100"
-      }`}
-    >
-      {children}
-    </button>
-  );
-
-  const calRef = useRef(calibrateGate);
-  calRef.current = calibrateGate;
-  // Sekme içeriği yalnızca ayar/sekme değişince yeniden çizilir; saniyede 20 kez gelen seviye verisi buraya dokunmaz
-  const tabContent = useMemo(
-    () => (
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          {tab === "clean" && (
-            <div className="grid grid-cols-3 gap-3">
-              <DspModuleCard title="AI Gürültü Engelleme" subtitle="Klavye, fan ve arka plan gürültüsü" badge="RNNoise"
-                enabled={config.noise.enabled && !off} onToggle={() => set("noise", { enabled: !config.noise.enabled })}>
-                <Slider label="Güç" valueText={`%${Math.round(config.noise.strength * 100)}`} min={0} max={1} step={0.05} accent
-                  disabled={!config.noise.enabled || off} value={config.noise.strength} onChange={(v) => set("noise", { strength: v })} />
-                <p className="text-[11px] leading-relaxed text-zinc-500">Sinir ağı konuşmayı gürültüden ayırır. Yaklaşık 10 ms ek gecikme ekler. Gürültülü ortamlarda %100 önerilir.</p>
-              </DspModuleCard>
-
-              <DspModuleCard title="High-Pass" subtitle="Düşük frekanslı uğultu ve titreşim" badge="12 dB/oct"
-                enabled={config.hpf.enabled && !off} onToggle={() => set("hpf", { enabled: !config.hpf.enabled })}>
-                <Slider label="Kesim" valueText={`${config.hpf.cutoffHz} Hz`} min={20} max={250} step={5} accent
-                  disabled={!config.hpf.enabled || off} value={config.hpf.cutoffHz} onChange={(v) => set("hpf", { cutoffHz: v })} />
-                <p className="text-[11px] leading-relaxed text-zinc-500">80–110 Hz: sese dokunmadan klima ve klavye titreşimini keser.</p>
-              </DspModuleCard>
-
-              <DspModuleCard title="Noise Gate" subtitle="Konuşma aralarında girişi kapatır" badge="Histerezis"
-                enabled={config.gate.enabled && !off} onToggle={() => set("gate", { enabled: !config.gate.enabled })}>
-                <Slider label="Eşik" valueText={`${config.gate.thresholdDb} dB`} min={-70} max={-15} step={1} accent
-                  disabled={!config.gate.enabled || off} value={config.gate.thresholdDb} onChange={(v) => set("gate", { thresholdDb: v })} />
-                <div className="grid grid-cols-2 gap-3">
-                  <Slider label="Attack" valueText={`${config.gate.attackMs} ms`} min={1} max={50} step={1}
-                    disabled={!config.gate.enabled || off} value={config.gate.attackMs} onChange={(v) => set("gate", { attackMs: v })} />
-                  <Slider label="Release" valueText={`${config.gate.releaseMs} ms`} min={30} max={500} step={10}
-                    disabled={!config.gate.enabled || off} value={config.gate.releaseMs} onChange={(v) => set("gate", { releaseMs: v })} />
-                </div>
-                              <div className="space-y-1.5 rounded-lg bg-nardo-950/70 p-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="flex-1 text-[11px] text-zinc-400">Ortamı dinle (sessiz kal)</span>
-                    {([3, 5] as const).map((sec) => (
-                      <button
-                        key={sec}
-                        disabled={cal.active}
-                        onClick={() => calRef.current(sec)}
-                        className="rounded-md border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-300 transition hover:bg-orange-500/20 disabled:opacity-50"
-                      >
-                        {sec} sn
-                      </button>
-                    ))}
-                  </div>
-                  {cal.active && (
-                    <div className="space-y-1">
-                      <div className="h-1.5 overflow-hidden rounded-full bg-nardo-800">
-                        <div className="h-full bg-orange-500 transition-all" style={{ width: `${cal.progress * 100}%` }} />
-                      </div>
-                      <p className="text-[11px] text-orange-300">Dinleniyor... konuşma, sessiz kal.</p>
-                    </div>
-                  )}
-                  {!cal.active && cal.msg && <p className="text-[11px] leading-snug text-emerald-300">{cal.msg}</p>}
-                </div>
-              </DspModuleCard>
-
-              <DspModuleCard title="De-Esser" subtitle="S ve Ş seslerindeki keskinliği azaltır" badge="Split-band"
-                enabled={config.deEsser.enabled && !off} onToggle={() => set("deEsser", { enabled: !config.deEsser.enabled })}>
-                <Slider label="Frekans (erkek 5k · kadın 7k)" valueText={`${(config.deEsser.freqHz / 1000).toFixed(1)} kHz`} min={3000} max={10000} step={100} accent
-                  disabled={!config.deEsser.enabled || off} value={config.deEsser.freqHz} onChange={(v) => set("deEsser", { freqHz: v })} />
-                <div className="grid grid-cols-2 gap-3">
-                  <Slider label="Eşik" valueText={`${config.deEsser.thresholdDb} dB`} min={-60} max={-10} step={1}
-                    disabled={!config.deEsser.enabled || off} value={config.deEsser.thresholdDb} onChange={(v) => set("deEsser", { thresholdDb: v })} />
-                  <Slider label="Maks. kısma" valueText={`${config.deEsser.maxReductionDb} dB`} min={0} max={12} step={1}
-                    disabled={!config.deEsser.enabled || off} value={config.deEsser.maxReductionDb} onChange={(v) => set("deEsser", { maxReductionDb: v })} />
-                </div>
-              </DspModuleCard>
-            </div>
-          )}
-
-          {tab === "dynamics" && (
-            <div className="grid grid-cols-2 gap-3">
-              <DspModuleCard title="Kompresör" subtitle="Ses seviyesini dengeler" badge={`${config.compressor.ratio.toFixed(1)}:1`}
-                enabled={config.compressor.enabled && !off} onToggle={() => set("compressor", { enabled: !config.compressor.enabled })}>
-                <div className="grid grid-cols-2 gap-3">
-                  <Slider label="Threshold" valueText={`${config.compressor.thresholdDb} dB`} min={-40} max={-4} step={1} accent
-                    disabled={!config.compressor.enabled || off} value={config.compressor.thresholdDb} onChange={(v) => set("compressor", { thresholdDb: v })} />
-                  <Slider label="Ratio" valueText={`${config.compressor.ratio.toFixed(1)}:1`} min={1.2} max={10} step={0.2}
-                    disabled={!config.compressor.enabled || off} value={config.compressor.ratio} onChange={(v) => set("compressor", { ratio: v })} />
-                  <Slider label="Attack" valueText={`${config.compressor.attackMs} ms`} min={1} max={60} step={1}
-                    disabled={!config.compressor.enabled || off} value={config.compressor.attackMs} onChange={(v) => set("compressor", { attackMs: v })} />
-                  <Slider label="Release" valueText={`${config.compressor.releaseMs} ms`} min={20} max={400} step={5}
-                    disabled={!config.compressor.enabled || off} value={config.compressor.releaseMs} onChange={(v) => set("compressor", { releaseMs: v })} />
-                </div>
-                <Slider label="Makeup Gain" valueText={`${fmt(config.compressor.makeupDb)} dB`} min={0} max={12} step={0.5}
-                  disabled={!config.compressor.enabled || off} value={config.compressor.makeupDb} onChange={(v) => set("compressor", { makeupDb: v })} />
-              </DspModuleCard>
-
-              <DspModuleCard title="Soft Limiter" subtitle="Ani yüksek seviyelere karşı üst sınır" badge="Soft-clip"
-                enabled={config.limiter.enabled && !off} onToggle={() => set("limiter", { enabled: !config.limiter.enabled })}>
-                <Slider label="Tavan (Ceiling)" valueText={`${config.limiter.ceilingDb.toFixed(1)} dBFS`} min={-6} max={0} step={0.1} accent
-                  disabled={!config.limiter.enabled || off} value={config.limiter.ceilingDb} onChange={(v) => set("limiter", { ceilingDb: v })} />
-                <div className="flex items-start gap-2 rounded-lg bg-nardo-950/70 p-2.5 text-[11px] text-zinc-400">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
-                  <span>Üst sınıra yaklaşan sinyali kademeli olarak sınırlar; sert kırpma oluşmaz.</span>
-                </div>
-              </DspModuleCard>
-            </div>
-          )}
-
-          {tab === "eq" && (
-            <DspModuleCard title="Parametrik Ekolayzer (5 Bant)" subtitle="Ton ve frekans dengesi" badge="Biquad"
-              enabled={config.eq.enabled && !off} onToggle={() => set("eq", { enabled: !config.eq.enabled })}>
-              <EqVisualizer bands={config.eq.bands} enabled={config.eq.enabled && !off} />
-              <div className="grid grid-cols-5 gap-2.5">
-                {config.eq.bands.map((b) => (
-                  <div key={b.id} className="space-y-1.5 rounded-lg border border-nardo-700/70 bg-nardo-950/70 p-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-zinc-200">{b.label}</span>
-                      <span className="font-mono text-[10px] text-zinc-500">
-                        {b.freq >= 1000 ? `${(b.freq / 1000).toFixed(1)}k` : `${b.freq}Hz`}
-                      </span>
-                    </div>
-                    <div className="text-center font-mono text-xs font-bold text-orange-400">{fmt(b.gainDb)} dB</div>
-                    <input type="range" min={-12} max={12} step={0.5} className="boveya-slider"
-                      disabled={!config.eq.enabled || off} value={b.gainDb}
-                      onChange={(e) => updateBandGain(b.id, parseFloat(e.target.value))} />
-                  </div>
-                ))}
-              </div>
-            </DspModuleCard>
-          )}
-        </div>
-    ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tab, config, off, cal, rules, autoOn, presets, currentExe]
-  );
+  const handleToggleBypass = useCallback(() => setConfig((prev) => ({ ...prev, masterBypass: !prev.masterBypass })), []);
+  const handleOpenDialog = useCallback(() => setDialog(true), []);
+  const handleReset = useCallback(() => handleSelectPreset(DEFAULT_PRESETS[0]), [handleSelectPreset]);
+  const handleAutoToggle = useCallback(() => setAutoOn((v) => !v), []);
 
   return (
     <div className="flex flex-col overflow-hidden bg-nardo-950 text-zinc-100" style={{ zoom: fit, width: `${100 / fit}vw`, height: `${100 / fit}vh` }}>
@@ -640,10 +526,8 @@ export default function App() {
         masterBypass={config.masterBypass}
         presets={presets}
         activePresetId={activePresetId}
-        latencyMs={telemetry.latencyMs}
-        cpuLoadPercent={telemetry.cpuLoadPercent}
         muted={config.mute}
-        onToggleMute={() => setConfig((p) => ({ ...p, mute: !p.mute }))}
+        onToggleMute={onToggleMute}
         overlayOn={overlayOn}
         overlayStyle={overlayStyle}
         overlayCorner={overlayCorner}
@@ -655,10 +539,10 @@ export default function App() {
         onOverlayCorner={setOverlayCorner}
         onAutoStart={setAutoStart}
         onToggleEngine={handleToggleEngine}
-        onToggleBypass={() => setConfig((prev) => ({ ...prev, masterBypass: !prev.masterBypass }))}
+        onToggleBypass={handleToggleBypass}
         onSelectPreset={handleSelectPreset}
-        onSaveCustomPreset={() => setDialog(true)}
-        onReset={() => handleSelectPreset(DEFAULT_PRESETS[0])}
+        onSaveCustomPreset={handleOpenDialog}
+        onReset={handleReset}
       />
 
       <SetupWizard
@@ -686,20 +570,32 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {errorMsg && (
-          <div className="mx-3 mt-3 flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-200">
+          <div className="mx-3 mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
             <span className="flex-1">{errorMsg}</span>
             <button className="text-red-300 hover:text-white" onClick={() => setErrorMsg("")}>Kapat</button>
           </div>
         )}
         <div className={view === "studio" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <Studio
-          config={config} setConfig={setConfig} telemetry={telemetry} isRunning={isRunning} devices={devices}
-          selectedInput={selectedInput} selectedOutput={selectedOutput} onInput={setSelectedInput} onOutput={setSelectedOutput}
-          cal={cal} onCalibrate={calibrateGate}
-          autoOn={autoOn} onAutoToggle={() => setAutoOn((v) => !v)} rules={rules} onRules={setRules}
-          presets={presets} currentExe={currentExe}
-        />
+          <Studio
+            config={config}
+            setConfig={setConfig}
+            isRunning={isRunning}
+            devices={devices}
+            selectedInput={selectedInput}
+            selectedOutput={selectedOutput}
+            onInput={setSelectedInput}
+            onOutput={setSelectedOutput}
+            onRefreshDevices={refreshDevices}
+            cal={cal}
+            onCalibrate={calibrateGate}
+            autoOn={autoOn}
+            onAutoToggle={handleAutoToggle}
+            rules={rules}
+            onRules={setRules}
+            presets={presets}
+            currentExe={currentExe}
+          />
         </div>
         {view === "soundpad" && <Soundpad sp={sp} outputs={devices.outputs} engineOn={isRunning} prettyDevice={prettyDevice} />}
       </div>

@@ -2,6 +2,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -89,15 +90,33 @@ fn trim_ring(q: &mut VecDeque<f32>, rate: f32) {
     }
 }
 
+fn strip_device_prefix<'a>(prefix: &str, id: &'a str) -> Option<&'a str> {
+    let rest = id.strip_prefix(prefix)?.strip_prefix('-')?;
+    let dash = rest.find('-')?;
+    let digits = &rest[..dash];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(&rest[dash + 1..])
+}
+
 fn find_device(
     devices: impl Iterator<Item = cpal::Device>,
     prefix: &str,
     wanted: &str,
 ) -> Option<cpal::Device> {
-    devices.enumerate().find_map(|(idx, dev)| {
-        let name = dev.name().ok()?;
-        (format!("{prefix}-{idx}-{name}") == wanted).then_some(dev)
-    })
+    let wanted_name = strip_device_prefix(prefix, wanted);
+    let mut fallback: Option<cpal::Device> = None;
+    for (idx, dev) in devices.enumerate() {
+        let Ok(name) = dev.name() else { continue };
+        if format!("{prefix}-{idx}-{name}") == wanted {
+            return Some(dev);
+        }
+        if fallback.is_none() && wanted_name == Some(name.as_str()) {
+            fallback = Some(dev);
+        }
+    }
+    fallback
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -106,6 +125,7 @@ fn build_input<T>(
     cfg: &cpal::StreamConfig,
     ring: Ring,
     config: Arc<Mutex<DspConfig>>,
+    config_ver: Arc<AtomicU64>,
     telemetry: Arc<Mutex<TelemetryData>>,
 ) -> Result<cpal::Stream, String>
 where
@@ -116,6 +136,9 @@ where
     let channels = cfg.channels as usize;
     let mut processor = DspProcessor::new(rate);
     let mut mono: Vec<f32> = Vec::with_capacity(4096);
+    let mut local_cfg = config.lock().map(|g| g.clone()).unwrap_or_default();
+    let mut last_ver = config_ver.load(Ordering::Acquire);
+    processor.sync_filters(&local_cfg);
 
     device
         .build_input_stream(
@@ -131,14 +154,20 @@ where
                     return;
                 }
 
-                let tel = match config.lock() {
-                    Ok(cfg_guard) => {
-                        processor.sync_filters(&cfg_guard);
-                        let extra = if cfg_guard.noise.enabled && !cfg_guard.master_bypass { Denoiser::LATENCY_MS } else { 0.0 };
-                        Some((processor.process_buffer(&mut mono, &cfg_guard), extra))
+                let v = config_ver.load(Ordering::Acquire);
+                if v != last_ver {
+                    if let Ok(cfg_guard) = config.try_lock() {
+                        local_cfg = cfg_guard.clone();
+                        last_ver = v;
                     }
-                    Err(_) => None,
+                }
+                processor.sync_filters(&local_cfg);
+                let extra_ms = if local_cfg.noise.enabled && !local_cfg.master_bypass {
+                    Denoiser::LATENCY_MS
+                } else {
+                    0.0
                 };
+                let mut tel = processor.process_buffer(&mut mono, &local_cfg);
 
                 let queued = match ring.lock() {
                     Ok(mut q) => {
@@ -149,15 +178,13 @@ where
                     Err(_) => 0,
                 };
 
-                if let Some((mut tel, extra_ms)) = tel {
-                    let buf_ms = mono.len() as f32 / rate * 1000.0;
-                    tel.cpu_load_percent =
-                        (started.elapsed().as_secs_f32() * 1000.0 / buf_ms.max(0.01) * 100.0)
-                            .clamp(0.0, 100.0);
-                    tel.latency_ms = buf_ms + queued as f32 / rate * 1000.0 + extra_ms;
-                    if let Ok(mut g) = telemetry.lock() {
-                        *g = tel;
-                    }
+                let buf_ms = mono.len() as f32 / rate * 1000.0;
+                tel.cpu_load_percent =
+                    (started.elapsed().as_secs_f32() * 1000.0 / buf_ms.max(0.01) * 100.0)
+                        .clamp(0.0, 100.0);
+                tel.latency_ms = buf_ms + queued as f32 / rate * 1000.0 + extra_ms;
+                if let Ok(mut g) = telemetry.try_lock() {
+                    *g = tel;
                 }
             },
             |err| eprintln!("Boveya Audio giriş akışı hatası: {err}"),
@@ -184,33 +211,43 @@ where
     let mut primed = false;
     let mut frac = 0.0_f32;
     let mut prev = 0.0_f32;
+    let mut local_q: VecDeque<f32> = VecDeque::with_capacity(4096);
 
     device
         .build_output_stream(
             cfg,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let mut q = match ring.lock() {
-                    Ok(q) => q,
-                    Err(_) => {
-                        for d in data.iter_mut() {
-                            *d = T::from_sample(0.0);
+                let frames = data.len() / channels.max(1);
+                let needed = (frames as f32 * step).ceil() as usize + 4;
+                {
+                    let mut q = match ring.lock() {
+                        Ok(q) => q,
+                        Err(_) => {
+                            for d in data.iter_mut() {
+                                *d = T::from_sample(0.0);
+                            }
+                            return;
                         }
-                        return;
+                    };
+                    if !primed && local_q.len() + q.len() >= prime {
+                        primed = true;
                     }
-                };
+                    if primed && local_q.len() < needed {
+                        let want = (needed - local_q.len()).min(q.len());
+                        local_q.extend(q.drain(..want));
+                    }
+                }
+
                 // Soundpad sesleri işlenmiş mikrofon sesinin üzerine karıştırılır
                 let mut pad_g = pad.try_lock().ok();
-                if !primed && q.len() >= prime {
-                    primed = true;
-                }
                 for frame in data.chunks_mut(channels.max(1)) {
-                    let sample = if primed && !q.is_empty() {
-                        let next = q.front().copied().unwrap_or(prev);
+                    let sample = if primed && !local_q.is_empty() {
+                        let next = local_q.front().copied().unwrap_or(prev);
                         let v = prev + (next - prev) * frac;
                         frac += step;
                         while frac >= 1.0 {
                             frac -= 1.0;
-                            prev = q.pop_front().unwrap_or(prev);
+                            prev = local_q.pop_front().unwrap_or(prev);
                         }
                         v
                     } else {
@@ -237,6 +274,7 @@ pub fn start_duplex_engine(
     input_id: &str,
     output_id: &str,
     config: Arc<Mutex<DspConfig>>,
+    config_ver: Arc<AtomicU64>,
     telemetry: Arc<Mutex<TelemetryData>>,
     pad: SharedMixer,
 ) -> Result<ActiveStreams, String> {
@@ -269,10 +307,10 @@ pub fn start_duplex_engine(
     let in_fmt = in_cfg.sample_format();
     let in_stream_cfg: cpal::StreamConfig = in_cfg.into();
     let in_stream = match in_fmt {
-        SampleFormat::F32 => build_input::<f32>(&in_device, &in_stream_cfg, ring.clone(), config, telemetry),
-        SampleFormat::I16 => build_input::<i16>(&in_device, &in_stream_cfg, ring.clone(), config, telemetry),
-        SampleFormat::U16 => build_input::<u16>(&in_device, &in_stream_cfg, ring.clone(), config, telemetry),
-        SampleFormat::I32 => build_input::<i32>(&in_device, &in_stream_cfg, ring.clone(), config, telemetry),
+        SampleFormat::F32 => build_input::<f32>(&in_device, &in_stream_cfg, ring.clone(), config, config_ver, telemetry),
+        SampleFormat::I16 => build_input::<i16>(&in_device, &in_stream_cfg, ring.clone(), config, config_ver, telemetry),
+        SampleFormat::U16 => build_input::<u16>(&in_device, &in_stream_cfg, ring.clone(), config, config_ver, telemetry),
+        SampleFormat::I32 => build_input::<i32>(&in_device, &in_stream_cfg, ring.clone(), config, config_ver, telemetry),
         other => Err(format!("Desteklenmeyen mikrofon formatı: {other:?}")),
     }?;
 
@@ -346,4 +384,44 @@ pub fn start_monitor(output_id: &str, mixer: SharedMixer) -> Result<MonitorStrea
     }?;
     stream.play().map_err(|e| e.to_string())?;
     Ok(MonitorStream { _stream: stream })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_device_prefix;
+
+    #[test]
+    fn strips_device_prefix_and_preserves_hyphenated_names() {
+        assert_eq!(
+            strip_device_prefix("in", "in-2-Mikrofon (HyperX SoloCast)"),
+            Some("Mikrofon (HyperX SoloCast)")
+        );
+        assert_eq!(
+            strip_device_prefix("out", "out-14-CABLE Input (VB-Audio Virtual Cable)"),
+            Some("CABLE Input (VB-Audio Virtual Cable)")
+        );
+        assert_eq!(strip_device_prefix("in", "out-0-Foo"), None);
+        assert_eq!(strip_device_prefix("in", "in-abc-Foo"), None);
+    }
+
+    #[test]
+    fn matches_shifted_index_device_by_name_fallback() {
+        let devices = ["Realtek Mic", "CABLE Output (VB-Audio)", "HyperX SoloCast"];
+        let find = |prefix: &str, wanted: &str| -> Option<usize> {
+            let wanted_name = strip_device_prefix(prefix, wanted);
+            let mut fallback = None;
+            for (idx, name) in devices.iter().enumerate() {
+                if format!("{prefix}-{idx}-{name}") == wanted {
+                    return Some(idx);
+                }
+                if fallback.is_none() && wanted_name == Some(*name) {
+                    fallback = Some(idx);
+                }
+            }
+            fallback
+        };
+        assert_eq!(find("in", "in-0-HyperX SoloCast"), Some(2));
+        assert_eq!(find("in", "in-1-CABLE Output (VB-Audio)"), Some(1));
+        assert_eq!(find("in", "in-0-Missing Mic"), None);
+    }
 }

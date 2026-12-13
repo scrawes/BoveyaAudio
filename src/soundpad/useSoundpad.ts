@@ -13,7 +13,7 @@ export interface Pad {
   loop: boolean;
 }
 
-export const PAD_COLORS = ["#cdb27a", "#93ab9b", "#c4766b", "#8fa3b5", "#b49bb5", "#d1a07a"];
+export const PAD_COLORS = ["#d0b57c", "#90b09c", "#cc7268", "#8fa3b5", "#b49bb5", "#d1a07a"];
 export const AUDIO_EXT = ["mp3", "wav", "ogg", "flac", "m4a", "aac"];
 
 const PADS_KEY = "boveya-pads";
@@ -79,19 +79,20 @@ export interface SoundpadApi {
 }
 
 /** Soundpad durumu, kayıtlı sesler, kısayollar ve çalma denetimi. Uygulama açıkken her zaman çalışır. */
-export function useSoundpad(onMute?: () => void): SoundpadApi {
+export function useSoundpad(onMute?: () => void, activeView = true): SoundpadApi {
   const onMuteRef = useRef(onMute);
   onMuteRef.current = onMute;
   const [pads, setPads] = useState<Pad[]>(() => read<Pad[]>(PADS_KEY, []));
   const [master, setMasterState] = useState<number>(() => read<number>(MASTER_KEY, 1));
   const [monitor, setMonitorState] = useState<string>(() => read<string>(MON_KEY, ""));
   const [stopKey, setStopKeyState] = useState<string | undefined>(() => read<string | undefined>(STOP_KEY, undefined));
+  const [muteKey, setMuteKeyState] = useState<string | undefined>(() => read<string | undefined>(MUTE_KEY, undefined));
   const [playing, setPlaying] = useState<Record<string, number>>({});
   const [durations, setDurations] = useState<Record<string, number>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [hotkeyErrors, setHotkeyErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
-  const loaded = useRef<Map<string, string>>(new Map()); // kimlik -> yüklenen dosya yolu
+  const loaded = useRef<Map<string, string>>(new Map());
   const padsRef = useRef(pads);
   padsRef.current = pads;
 
@@ -115,13 +116,32 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
     }
   }, [pads]);
 
+  const pollPlaying = useCallback(() => {
+    if (!isTauri() || document.hidden) return;
+    invoke<{ id: string; progress: number }[]>("soundpad_playing")
+      .then((list) => {
+        const next: Record<string, number> = {};
+        for (const x of list) next[x.id] = x.progress;
+        setPlaying((prev) => {
+          const a = Object.keys(prev);
+          const b = Object.keys(next);
+          if (a.length === 0 && b.length === 0) return prev;
+          return next;
+        });
+      })
+      .catch(() => {});
+  }, []);
+
   const play = useCallback((id: string) => {
     const p = padsRef.current.find((x) => x.id === id);
     if (!p || !isTauri()) return;
     invoke("soundpad_play", { id, volume: p.volume, looping: p.loop })
-      .then(() => setNotice(""))
+      .then(() => {
+        setNotice("");
+        pollPlaying();
+      })
       .catch((err) => setNotice(String(err)));
-  }, []);
+  }, [pollPlaying]);
 
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -129,7 +149,9 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
     if (id in playingRef.current) {
       if (isTauri()) invoke("soundpad_stop", { id }).catch(() => {});
       setPlaying((s) => { const { [id]: _, ...rest } = s; return rest; });
-    } else play(id);
+    } else {
+      play(id);
+    }
   }, [play]);
 
   const stopAll = useCallback(() => {
@@ -137,25 +159,16 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
     setPlaying({});
   }, []);
 
-  // Çalan sesleri izle
+  const hasPlaying = Object.keys(playing).length > 0;
+  const hasPads = pads.length > 0;
+
+  // Çalan sesleri uyarlanabilir hızda izle (boşta veya gizliyken gereksiz IPC yapmaz)
   useEffect(() => {
-    if (!isTauri()) return;
-    const t = setInterval(() => {
-      if (document.hidden) return;
-      invoke<{ id: string; progress: number }[]>("soundpad_playing")
-        .then((list) => {
-          const next: Record<string, number> = {};
-          for (const x of list) next[x.id] = x.progress;
-          setPlaying((prev) => {
-            const a = Object.keys(prev), b = Object.keys(next);
-            if (a.length === 0 && b.length === 0) return prev;
-            return next;
-          });
-        })
-        .catch(() => {});
-    }, 100);
+    if (!isTauri() || !hasPads) return;
+    const intervalMs = hasPlaying || activeView ? 100 : 600;
+    const t = setInterval(pollPlaying, intervalMs);
     return () => clearInterval(t);
-  }, []);
+  }, [hasPads, hasPlaying, activeView, pollPlaying]);
 
   const setMaster = useCallback((v: number) => {
     setMasterState(v);
@@ -179,12 +192,19 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
     if (monitor && isTauri()) invoke("soundpad_set_monitor", { outputId: monitor }).catch(() => { setMonitorState(""); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [muteKey, setMuteKeyState] = useState<string | undefined>(() => read<string | undefined>(MUTE_KEY, undefined));
   const setMuteKey = useCallback((k?: string) => { setMuteKeyState(k); write(MUTE_KEY, k); }, []);
   const setStopKey = useCallback((k?: string) => { setStopKeyState(k); write(STOP_KEY, k); }, []);
 
-  // Genel kısayollar (uygulama arka planda olsa da çalışır)
-  const keys = useMemo(() => JSON.stringify([pads.map((p) => [p.id, p.hotkey]), stopKey, muteKey]), [pads, stopKey]);
+  // Genel kısayollar: yalnızca kısayol haritası değiştiğinde yeniden kaydedilir
+  const keys = useMemo(
+    () => JSON.stringify([pads.map((p) => [p.id, p.hotkey]), stopKey, muteKey]),
+    [pads, stopKey, muteKey]
+  );
+  const stopKeyRef = useRef(stopKey);
+  stopKeyRef.current = stopKey;
+  const muteKeyRef = useRef(muteKey);
+  muteKeyRef.current = muteKey;
+
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
@@ -202,17 +222,17 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
           catch { errs[owner] = "Bu tuş kaydedilemedi, başka bir uygulama kullanıyor olabilir."; }
         };
         for (const p of padsRef.current) if (p.hotkey) await reg(p.hotkey, p.id, () => toggle(p.id));
-        if (stopKey) await reg(stopKey, "stop", stopAll);
-        if (muteKey) await reg(muteKey, "mute", () => onMuteRef.current?.());
+        if (stopKeyRef.current) await reg(stopKeyRef.current, "stop", stopAll);
+        if (muteKeyRef.current) await reg(muteKeyRef.current, "mute", () => onMuteRef.current?.());
         if (!cancelled) setHotkeyErrors(errs);
       } catch { /* eklenti yoksa sessizce geç */ }
     })();
     return () => { cancelled = true; };
-  }, [keys, toggle, stopAll, stopKey, muteKey]);
+  }, [keys, toggle, stopAll]);
 
   const addPaths = useCallback((paths: string[]) => {
     const good = paths.filter(hasAudioExt);
-    if (good.length < paths.length) setNotice("Yalnızca MP3, WAV, OGG, FLAC ve M4A dosyaları eklenebilir.");
+    if (good.length < paths.length) setNotice("Yalnızca MP3, WAV, OGG, FLAC, M4A ve AAC dosyaları eklenebilir.");
     if (!good.length) return;
     setPads((cur) => {
       const have = new Set(cur.map((p) => p.path));
@@ -230,7 +250,6 @@ export function useSoundpad(onMute?: () => void): SoundpadApi {
 
   const update = useCallback((id: string, patch: Partial<Pad>) => {
     setPads((cur) => cur.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-    // Çalan sesin seviyesi değişirse bir sonraki çalışta geçerli olur
   }, []);
 
   const remove = useCallback((id: string) => {

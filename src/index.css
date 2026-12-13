@@ -3,10 +3,9 @@
 @tailwind utilities;
 
 :root {
-  --ac-300: 253 186 116; --ac-400: 251 146 60; --ac-500: 249 115 22; --ac-600: 234 88 12;
-  --z-100: 244 244 245; --z-200: 228 228 231; --z-300: 212 212 216; --z-400: 161 161 170; --z-500: 113 113 122; --z-600: 82 82 91;
-  --n-950: 13 14 17; --n-900: 20 22 27; --n-850: 27 30 36; --n-800: 36 40 48; --n-700: 50 55 66; --n-600: 75 82 98;
+  color-scheme: dark;
 }
+
 @layer base {
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -18,9 +17,10 @@ input[type="range"].boveya-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
-  background: rgb(var(--n-700));
+  background: rgb(255 255 255 / 0.08);
+  border: 1px solid rgb(255 255 255 / 0.04);
   outline: none;
   cursor: pointer;
 }
@@ -28,51 +28,54 @@ input[type="range"].boveya-slider {
 input[type="range"].boveya-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  background: rgb(var(--ac-500));
-  border: 2px solid rgb(var(--z-100));
-  box-shadow: 0 0 10px rgb(var(--ac-500) / 0.55);
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  background: rgb(var(--ac-400));
+  border: 2px solid rgb(var(--n-950));
+  box-shadow: 0 0 0 1px rgb(var(--ac-400) / 0.45), 0 0 12px rgb(var(--ac-500) / 0.45);
+  transition: transform 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 input[type="range"].boveya-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-  background: rgb(var(--ac-400));
+  transform: scale(1.16);
+  background: rgb(var(--ac-300));
+  box-shadow: 0 0 0 2px rgb(var(--ac-300) / 0.35), 0 0 14px rgb(var(--ac-400) / 0.6);
 }
 
 input[type="range"].boveya-slider:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: not-allowed;
 }
 
 @keyframes boveya-view-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
 }
-.view-enter { animation: boveya-view-in 180ms ease-out both; }
+.view-enter { animation: boveya-view-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
-/* Açılış ekranı */
-@keyframes boveya-splash-out { 0%,70% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
-@keyframes boveya-logo-in { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: none; } }
-@keyframes boveya-ring { from { opacity: 0.55; transform: scale(0.6); } to { opacity: 0; transform: scale(2.1); } }
+/* Hızlı ve zarif açılış ekranı */
+@keyframes boveya-splash-out { 0%, 68% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
+@keyframes boveya-logo-in { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes boveya-ring { from { opacity: 0.5; transform: scale(0.65); } to { opacity: 0; transform: scale(2.05); } }
 @keyframes boveya-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.splash { animation: boveya-splash-out 1300ms ease-in forwards; }
-.splash-logo { animation: boveya-logo-in 520ms cubic-bezier(.2,.8,.2,1) both; }
-.splash-ring { animation: boveya-ring 1200ms ease-out infinite; }
-.splash-ring.r2 { animation-delay: 400ms; }
-.splash-bar { transform-origin: left; animation: boveya-bar 1100ms ease-in-out both; }
+.splash { animation: boveya-splash-out 720ms ease-out forwards; }
+.splash-logo { animation: boveya-logo-in 340ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.splash-ring { animation: boveya-ring 850ms ease-out infinite; }
+.splash-ring.r2 { animation-delay: 260ms; }
+.splash-bar { transform-origin: left; animation: boveya-bar 580ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
-/* Motor başlatma */
+/* Motor ve canlı durum animasyonları */
 @keyframes boveya-spin { to { transform: rotate(360deg); } }
-@keyframes boveya-burst { 0% { box-shadow: 0 0 0 0 rgb(var(--ac-400) / 0.55); } 100% { box-shadow: 0 0 0 16px rgb(var(--ac-400) / 0); } }
-@keyframes boveya-sweep { from { transform: translateX(-100%); opacity: 1; } to { transform: translateX(100%); opacity: 0; } }
+@keyframes boveya-burst { 0% { box-shadow: 0 0 0 0 rgb(var(--ac-400) / 0.5); } 100% { box-shadow: 0 0 0 14px rgb(var(--ac-400) / 0); } }
+@keyframes boveya-sweep { from { transform: translateX(-100%); opacity: 0.9; } to { transform: translateX(100%); opacity: 0; } }
+@keyframes boveya-live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.86); } }
 .engine-spin { animation: boveya-spin 800ms linear infinite; }
-.engine-burst { animation: boveya-burst 800ms ease-out 1; }
-.engine-sweep { animation: boveya-sweep 900ms ease-out 1 both; }
+.engine-burst { animation: boveya-burst 750ms ease-out 1; }
+.engine-sweep { animation: boveya-sweep 850ms ease-out 1 both; }
+.live-dot { animation: boveya-live-pulse 2s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash { animation-duration: 300ms; }
-  .splash-logo, .splash-ring, .splash-bar, .engine-spin, .engine-burst, .engine-sweep { animation: none; }
+  .splash { animation-duration: 200ms; }
+  .splash-logo, .splash-ring, .splash-bar, .engine-spin, .engine-burst, .engine-sweep, .live-dot, .view-enter { animation: none; }
 }

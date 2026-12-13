@@ -12,7 +12,19 @@ interface Props {
   currentExe: string;
 }
 
-const SUGGESTIONS = ["discord.exe", "obs64.exe", "zoom.exe", "ms-teams.exe", "teams.exe", "chrome.exe", "msedge.exe", "spotify.exe", "valorant-win64-shipping.exe", "cs2.exe", "fortniteclient-win64-shipping.exe"];
+const SUGGESTIONS = [
+  "discord.exe",
+  "obs64.exe",
+  "zoom.exe",
+  "ms-teams.exe",
+  "teams.exe",
+  "chrome.exe",
+  "msedge.exe",
+  "spotify.exe",
+  "valorant-win64-shipping.exe",
+  "cs2.exe",
+  "fortniteclient-win64-shipping.exe",
+];
 
 export const AutoProfile: React.FC<Props> = ({ enabled, onToggle, rules, onRules, presets, currentExe }) => {
   const [exe, setExe] = useState("");
@@ -46,57 +58,104 @@ export const AutoProfile: React.FC<Props> = ({ enabled, onToggle, rules, onRules
     }, 1000);
   };
 
+  const presetIds = new Set(presets.map((p) => p.id));
+
   return (
-    <section className={`rounded-xl border p-3 ${enabled ? "border-nardo-700 bg-nardo-900/90" : "border-nardo-800/80 bg-nardo-900/40"}`}>
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+    <section className="space-y-4">
+      <header className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-[13px] font-semibold tracking-wide text-zinc-100">Uygulama Bazlı Otomatik Profil</h2>
-          <p className="text-[11px] text-zinc-500">
-            Öndeki uygulamaya göre profil kendiliğinden değişir.
-            {currentExe && <> Şu an öndeki uygulama: <span className="font-mono text-zinc-300">{currentExe}</span></>}
+          <h2 className="pro-title text-[22px] leading-tight text-zinc-100">Otomatik Profil</h2>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
+            Öndeki uygulamaya göre profil kendiliğinden değişir; uygulama simge durumuna küçültüldüğünde de çalışır.
+            {currentExe && (
+              <>
+                {" "}
+                Şu an öndeki: <span className="font-mono text-orange-300">{currentExe}</span>
+              </>
+            )}
           </p>
         </div>
-        <button type="button" onClick={onToggle} aria-label="Otomatik profili aç/kapat"
-          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${enabled ? "bg-orange-500" : "bg-nardo-700"}`}>
-          <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${enabled ? "translate-x-4" : "translate-x-0"}`} />
-        </button>
-      </div>
+        <label className="mt-2 flex shrink-0 cursor-pointer items-center gap-2 text-[12px] text-zinc-400">
+          {enabled ? "Açık" : "Kapalı"}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Otomatik profili aç/kapat"
+            onClick={onToggle}
+            className={`relative inline-flex h-[18px] w-8 shrink-0 cursor-pointer rounded-full transition-colors ${enabled ? "bg-orange-500" : "bg-white/10"}`}
+          >
+            <span className={`absolute top-[3px] h-3 w-3 rounded-full transition-all ${enabled ? "left-[17px] bg-nardo-950" : "left-[3px] bg-zinc-400"}`} />
+          </button>
+        </label>
+      </header>
 
-      <div className="space-y-1.5">
+      <div className="pro-plate space-y-2.5 p-4">
         {rules.length === 0 && (
-          <p className="rounded-lg bg-nardo-950/70 p-2.5 text-[11px] text-zinc-500">
+          <p className="pro-inset p-3 text-[12px] text-zinc-500">
             Henüz kural yok. Aşağıdan bir uygulama ve profil seçerek ilk kuralı ekleyin.
           </p>
         )}
-        {rules.map((r) => (
-          <div key={r.id} className="flex items-center gap-2 rounded-lg border border-nardo-700/70 bg-nardo-950/70 px-2.5 py-1.5 text-xs">
-            <span className="w-52 truncate font-mono text-zinc-200">{r.exe}</span>
-            <span className="text-zinc-500">→</span>
-            <select value={r.presetId} onChange={(e) => onRules(rules.map((x) => (x.id === r.id ? { ...x, presetId: e.target.value } : x)))}
-              className="min-w-0 flex-1 rounded-md border border-nardo-700 bg-nardo-850 px-2 py-1 text-zinc-200">
-              {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <button onClick={() => onRules(rules.filter((x) => x.id !== r.id))} aria-label="Kuralı sil"
-              className="rounded p-1 text-zinc-500 hover:text-red-400"><Trash2 className="h-3.5 w-3.5" /></button>
-          </div>
-        ))}
-      </div>
+        {rules.map((r) => {
+          const missing = !presetIds.has(r.presetId);
+          return (
+            <div key={r.id} className="pro-inset flex items-center gap-2.5 px-3 py-2 text-xs">
+              <span className="w-52 truncate font-mono text-zinc-200">{r.exe}</span>
+              <span className="text-zinc-500">→</span>
+              <select
+                value={r.presetId}
+                onChange={(e) => onRules(rules.map((x) => (x.id === r.id ? { ...x, presetId: e.target.value } : x)))}
+                className={`pro-select min-w-0 flex-1 px-2.5 py-1.5 text-[12px] ${missing ? "border-amber-500/40 text-amber-300" : ""}`}
+              >
+                {missing && <option value={r.presetId}>Silinmiş profil (yeniden seçin)</option>}
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <button
+                onClick={() => onRules(rules.filter((x) => x.id !== r.id))}
+                aria-label="Kuralı sil"
+                className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          );
+        })}
 
-      <div className="mt-2.5 flex items-center gap-2">
-        <input list="boveya-exes" value={exe} onChange={(e) => setExe(e.target.value)} placeholder="uygulama.exe"
-          className="w-52 rounded-md border border-nardo-700 bg-nardo-850 px-2 py-1.5 font-mono text-xs text-zinc-200 placeholder:text-zinc-600" />
-        <datalist id="boveya-exes">{SUGGESTIONS.map((s) => <option key={s} value={s} />)}</datalist>
-        <select value={presetId} onChange={(e) => setPresetId(e.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-nardo-700 bg-nardo-850 px-2 py-1.5 text-xs text-zinc-200">
-          {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <button onClick={capture} title="5 saniye içinde hedef uygulamaya geçin"
-          className="flex items-center gap-1 rounded-md border border-nardo-700 bg-nardo-850 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-orange-500/60">
-          <Crosshair className="h-3.5 w-3.5" />{count > 0 ? `${count}…` : "Öndekini yakala"}
-        </button>
-        <button onClick={add} className="flex items-center gap-1 rounded-md bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-400">
-          <Plus className="h-3.5 w-3.5" />Ekle
-        </button>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <input
+            list="boveya-exes"
+            value={exe}
+            onChange={(e) => setExe(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && add()}
+            placeholder="uygulama.exe"
+            className="w-48 rounded-lg border border-white/[0.08] bg-black/30 px-2.5 py-1.5 font-mono text-xs text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-orange-500/60"
+          />
+          <datalist id="boveya-exes">{SUGGESTIONS.map((s) => <option key={s} value={s} />)}</datalist>
+          <select
+            value={presetId}
+            onChange={(e) => setPresetId(e.target.value)}
+            className="pro-select min-w-[140px] flex-1 px-2.5 py-1.5 text-xs"
+          >
+            {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <button
+            onClick={capture}
+            title="5 saniye içinde hedef uygulamaya geçin"
+            className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-orange-500/50 hover:text-zinc-100"
+          >
+            <Crosshair className="h-3.5 w-3.5 text-orange-400" />
+            {count > 0 ? `${count}…` : "Öndekini yakala"}
+          </button>
+          <button
+            onClick={add}
+            className="flex items-center gap-1 rounded-full bg-orange-500 px-3.5 py-1.5 text-xs font-medium text-nardo-950 transition hover:bg-orange-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Ekle
+          </button>
+        </div>
       </div>
     </section>
   );

@@ -237,7 +237,7 @@ fn stage_from_name(n: &str) -> Option<Stage> {
 pub fn parse_order(order: &[String]) -> ([Stage; 9], usize) {
     let mut out = [Stage::Gate; 9];
     let mut n = 0;
-    let mut push = |st: Stage, out: &mut [Stage; 9], n: &mut usize| {
+    let push = |st: Stage, out: &mut [Stage; 9], n: &mut usize| {
         if !out[..*n].contains(&st) {
             out[*n] = st;
             *n += 1;
@@ -305,15 +305,19 @@ struct Allpass {
 
 /// Ekolayzer ekranı için canlı frekans analizörü: 1024 noktalık FFT, 64 logaritmik bant
 const FFT_N: usize = 1024;
+const FFT_STAGES: usize = 10; // log2(1024)
 pub const ANALYZER_BANDS: usize = 64;
 
 #[derive(Clone)]
 pub struct Analyzer {
-    sr: f32,
     ring: Vec<f32>,
     pos: usize,
     fresh: usize,
     win: Vec<f32>,
+    re: Vec<f32>,
+    im: Vec<f32>,
+    bin_ranges: [(usize, usize); ANALYZER_BANDS],
+    twiddles: [(f32, f32); FFT_STAGES],
     out: Vec<f32>,
 }
 
@@ -322,7 +326,33 @@ impl Analyzer {
         let win = (0..FFT_N)
             .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT_N as f32).cos())
             .collect();
-        Self { sr, ring: vec![0.0; FFT_N], pos: 0, fresh: 0, win, out: vec![0.0; ANALYZER_BANDS] }
+        let hz = sr / FFT_N as f32;
+        let (lo, hi) = (20.0f32.ln(), (sr * 0.45).max(100.0).min(20000.0).ln());
+        let mut bin_ranges = [(1usize, 2usize); ANALYZER_BANDS];
+        for (b, slot) in bin_ranges.iter_mut().enumerate() {
+            let f0 = (lo + (hi - lo) * b as f32 / ANALYZER_BANDS as f32).exp();
+            let f1 = (lo + (hi - lo) * (b + 1) as f32 / ANALYZER_BANDS as f32).exp();
+            let k0 = ((f0 / hz).floor() as usize).clamp(1, FFT_N / 2 - 1);
+            let k1 = ((f1 / hz).ceil() as usize).clamp(k0 + 1, FFT_N / 2);
+            *slot = (k0, k1);
+        }
+        let mut twiddles = [(1.0f32, 0.0f32); FFT_STAGES];
+        for (s, slot) in twiddles.iter_mut().enumerate() {
+            let len = 1usize << (s + 1);
+            let ang = -2.0 * std::f32::consts::PI / len as f32;
+            *slot = (ang.cos(), ang.sin());
+        }
+        Self {
+            ring: vec![0.0; FFT_N],
+            pos: 0,
+            fresh: 0,
+            win,
+            re: vec![0.0; FFT_N],
+            im: vec![0.0; FFT_N],
+            bin_ranges,
+            twiddles,
+            out: vec![0.0; ANALYZER_BANDS],
+        }
     }
 
     #[inline]
@@ -334,26 +364,23 @@ impl Analyzer {
 
     /// 0..1 arasında (−90 dB … −20 dB) bant seviyeleri; yeterli yeni örnek yoksa son sonucu döndürür
     pub fn bands(&mut self) -> Vec<f32> {
-        if self.fresh >= 384 {
+        if self.fresh >= 512 {
             self.fresh = 0;
-            let mut re = vec![0.0f32; FFT_N];
-            let mut im = vec![0.0f32; FFT_N];
             for i in 0..FFT_N {
-                re[i] = self.ring[(self.pos + i) % FFT_N] * self.win[i];
+                self.re[i] = self.ring[(self.pos + i) % FFT_N] * self.win[i];
+                self.im[i] = 0.0;
             }
-            fft(&mut re, &mut im);
-            let hz = self.sr / FFT_N as f32;
-            let (lo, hi) = (20.0f32.ln(), (self.sr * 0.45).min(20000.0).ln());
-            for b in 0..ANALYZER_BANDS {
-                let f0 = (lo + (hi - lo) * b as f32 / ANALYZER_BANDS as f32).exp();
-                let f1 = (lo + (hi - lo) * (b + 1) as f32 / ANALYZER_BANDS as f32).exp();
-                let k0 = ((f0 / hz).floor() as usize).clamp(1, FFT_N / 2 - 1);
-                let k1 = ((f1 / hz).ceil() as usize).clamp(k0 + 1, FFT_N / 2);
-                let mut peak = 0.0f32;
+            fft_with_twiddles(&mut self.re, &mut self.im, &self.twiddles);
+            let norm = FFT_N as f32 * 0.25;
+            for (b, &(k0, k1)) in self.bin_ranges.iter().enumerate() {
+                let mut peak_sq = 0.0f32;
                 for k in k0..k1 {
-                    peak = peak.max((re[k] * re[k] + im[k] * im[k]).sqrt());
+                    let sq = self.re[k] * self.re[k] + self.im[k] * self.im[k];
+                    if sq > peak_sq {
+                        peak_sq = sq;
+                    }
                 }
-                let db = 20.0 * (peak / (FFT_N as f32 * 0.25)).max(1e-9).log10();
+                let db = 20.0 * (peak_sq.sqrt() / norm).max(1e-9).log10();
                 let v = ((db + 90.0) / 70.0).clamp(0.0, 1.0);
                 let o = &mut self.out[b];
                 *o = if v > *o { *o + (v - *o) * 0.6 } else { *o + (v - *o) * 0.18 };
@@ -363,7 +390,7 @@ impl Analyzer {
     }
 }
 
-fn fft(re: &mut [f32], im: &mut [f32]) {
+fn fft_with_twiddles(re: &mut [f32], im: &mut [f32], twiddles: &[(f32, f32)]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -378,14 +405,16 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
             im.swap(i, j);
         }
     }
-    let mut len = 2;
-    while len <= n {
-        let ang = -2.0 * std::f32::consts::PI / len as f32;
-        let (wr, wi) = (ang.cos(), ang.sin());
+    for (stage, &(wr, wi)) in twiddles.iter().enumerate() {
+        let len = 1usize << (stage + 1);
+        if len > n {
+            break;
+        }
+        let half = len >> 1;
         for start in (0..n).step_by(len) {
             let (mut cr, mut ci) = (1.0f32, 0.0f32);
-            for k in 0..len / 2 {
-                let (a, b) = (start + k, start + k + len / 2);
+            for k in 0..half {
+                let (a, b) = (start + k, start + k + half);
                 let tr = re[b] * cr - im[b] * ci;
                 let ti = re[b] * ci + im[b] * cr;
                 re[b] = re[a] - tr;
@@ -397,7 +426,6 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
                 cr = ncr;
             }
         }
-        len <<= 1;
     }
 }
 
@@ -435,17 +463,30 @@ pub struct ProDsp {
 
 impl ProDsp {
     pub fn new(sr: f32) -> Self {
-        let scale = sr / 44100.0;
-        let comb_len = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
-        let ap_len = [556, 441, 341, 225];
-        let combs = comb_len
-            .iter()
-            .map(|&n| Comb { buf: vec![0.0; ((n as f32 * scale) as usize).max(8)], idx: 0, store: 0.0 })
-            .collect();
-        let allpasses = ap_len
-            .iter()
-            .map(|&n| Allpass { buf: vec![0.0; ((n as f32 * scale) as usize).max(8)], idx: 0 })
-            .collect();
+        #[cfg(any(feature = "pro", test))]
+        let (combs, allpasses, pre_buf, dly_buf) = {
+            let scale = sr / 44100.0;
+            let comb_len = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+            let ap_len = [556, 441, 341, 225];
+            let combs = comb_len
+                .iter()
+                .map(|&n| Comb { buf: vec![0.0; ((n as f32 * scale) as usize).max(8)], idx: 0, store: 0.0 })
+                .collect();
+            let allpasses = ap_len
+                .iter()
+                .map(|&n| Allpass { buf: vec![0.0; ((n as f32 * scale) as usize).max(8)], idx: 0 })
+                .collect();
+            (
+                combs,
+                allpasses,
+                vec![0.0; (sr * 0.25) as usize + 8],
+                vec![0.0; (sr * 1.2) as usize + 8],
+            )
+        };
+        #[cfg(not(any(feature = "pro", test)))]
+        let (combs, allpasses, pre_buf, dly_buf) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+
+        #[cfg_attr(not(any(feature = "pro", test)), allow(unused_mut))]
         let mut p = Self {
             sr,
             xo: (0.0, 0.0),
@@ -463,12 +504,12 @@ impl ProDsp {
             damp: 0.0,
             combs,
             allpasses,
-            pre_buf: vec![0.0; (sr * 0.25) as usize + 8],
+            pre_buf,
             pre_idx: 0,
             pre_len: 0,
             exc_hp: BiquadFilter::default(),
             exc_freq: 0.0,
-            dly_buf: vec![0.0; (sr * 1.2) as usize + 8],
+            dly_buf,
             dly_idx: 0,
             dly_len: 1,
             dly_lp: 0.0,
@@ -477,6 +518,7 @@ impl ProDsp {
             wm_lp: 0.0,
             analyzer: Analyzer::new(sr),
         };
+        #[cfg(any(feature = "pro", test))]
         p.set_crossovers(250.0, 3500.0);
         p
     }
@@ -509,12 +551,12 @@ impl ProDsp {
         self.rel = (-1.0 / (m.release_ms.max(5.0) * 0.001 * self.sr)).exp();
         self.fb = 0.7 + 0.28 * cfg.reverb.room.clamp(0.0, 1.0);
         self.damp = 0.05 + 0.6 * cfg.reverb.damping.clamp(0.0, 1.0);
-        self.pre_len = ((cfg.reverb.pre_delay_ms.clamp(0.0, 200.0) * 0.001 * self.sr) as usize).min(self.pre_buf.len() - 1);
+        self.pre_len = ((cfg.reverb.pre_delay_ms.clamp(0.0, 200.0) * 0.001 * self.sr) as usize).min(self.pre_buf.len().saturating_sub(1));
         if cfg.exciter.enabled && cfg.exciter.freq_hz != self.exc_freq {
             self.exc_freq = cfg.exciter.freq_hz;
             self.exc_hp.set_highpass(self.sr, cfg.exciter.freq_hz.clamp(1500.0, 9000.0), 0.707);
         }
-        self.dly_len = ((cfg.delay.time_ms.clamp(20.0, 1000.0) * 0.001 * self.sr) as usize).clamp(1, self.dly_buf.len() - 1);
+        self.dly_len = ((cfg.delay.time_ms.clamp(20.0, 1000.0) * 0.001 * self.sr) as usize).min(self.dly_buf.len().saturating_sub(1)).max(1);
         let fc = cfg.delay.tone_hz.clamp(500.0, 12000.0);
         self.dly_k = 1.0 - (-2.0 * std::f32::consts::PI * fc / self.sr).exp();
     }

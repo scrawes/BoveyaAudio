@@ -30,10 +30,11 @@ export const SetupWizard: React.FC<Props> = (p) => {
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    if (!p.open) return;
     const k = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [p.onClose]);
+  }, [p.open, p.onClose]);
 
   useEffect(() => {
     if (p.open) { setStep(0); setMsg(""); setErr(""); }
@@ -62,38 +63,42 @@ export const SetupWizard: React.FC<Props> = (p) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Kurulum sihirbazı">
-      <div className="w-full max-w-[560px] rounded-2xl border border-nardo-700 bg-nardo-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-nardo-700 px-5 py-3">
-          <div className="text-sm font-bold text-zinc-100">Kurulum sihirbazı</div>
-          <button onClick={p.onClose} aria-label="Kapat" className="rounded p-1 text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Kurulum sihirbazı">
+      <div className="pro-plate w-full max-w-[560px] overflow-hidden bg-nardo-900 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
+          <div className="pro-title text-[18px] text-zinc-100">Kurulum sihirbazı</div>
+          <button onClick={p.onClose} aria-label="Kapat" className="rounded-md p-1 text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
 
         <ol className="flex gap-2 px-5 pt-4">
           {STEPS.map((s, i) => (
-            <li key={s.title} className={`flex flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
-              i === step ? "border-orange-500 bg-orange-500/10 text-orange-300" : i < step ? "border-emerald-500/40 text-emerald-400" : "border-nardo-700 text-zinc-500"}`}>
+            <li key={s.title} className={`flex flex-1 items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-medium transition ${
+              i === step
+                ? "border-orange-400/50 bg-orange-500/10 text-orange-300"
+                : i < step
+                  ? "border-emerald-500/35 bg-emerald-500/5 text-emerald-300"
+                  : "border-white/[0.06] bg-black/20 text-zinc-500"
+            }`}>
               {i < step ? <Check className="h-3.5 w-3.5" /> : <s.icon className="h-3.5 w-3.5" />}
               <span className="truncate">{s.title}</span>
             </li>
           ))}
         </ol>
 
-        <div className="min-h-[210px] space-y-3 px-5 py-4 text-xs text-zinc-300">
+        <div className="min-h-[210px] space-y-3 px-5 py-4 text-[12.5px] leading-relaxed text-zinc-300">
           {step === 0 && (
             <>
               <p>İşlenecek giriş cihazını seçin. Boveya Audio bu cihazdan gelen sesi gerçek zamanlı işler.</p>
-              <select value={p.input} onChange={(e) => p.onInput(e.target.value)}
-                className="w-full rounded-md border border-nardo-700 bg-nardo-950 px-2 py-2 text-xs text-zinc-100 outline-none focus:border-orange-500">
+              <select value={p.input} onChange={(e) => p.onInput(e.target.value)} className="pro-select w-full px-3 py-2 text-xs">
                 {realMics.map((d) => <option key={d.id} value={d.id}>{prettyDevice(d.name)}{d.isDefault ? "  (Windows varsayılanı)" : ""}</option>)}
               </select>
-              </>
+            </>
           )}
 
           {step === 1 && (
             <>
               <p>Discord, OBS ve Zoom gibi uygulamaların işlenmiş sesi alabilmesi için sanal bir mikrofon cihazı gerekir. Boveya Audio çıkışı bu cihaza yönlendirir.</p>
-              <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 font-semibold ${vOut ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300" : "border-amber-500/40 bg-amber-500/10 text-amber-200"}`}>
+              <div className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${vOut ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300" : "border-amber-500/35 bg-amber-500/10 text-amber-200"}`}>
                 {vOut ? <Check className="h-4 w-4" /> : <Plug className="h-4 w-4" />}
                 {vOut ? "Sanal mikrofon kurulu." : "Sanal mikrofon bulunamadı."}
               </div>
@@ -101,22 +106,22 @@ export const SetupWizard: React.FC<Props> = (p) => {
                 p.desktop ? (
                   <>
                     <button onClick={install} disabled={busy}
-                      className="flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-xs font-bold text-white disabled:opacity-60">
+                      className="flex items-center gap-2 rounded-full bg-orange-500 px-4 py-2 text-xs font-medium text-nardo-950 transition hover:bg-orange-400 disabled:opacity-60">
                       {busy && <Loader2 className="h-4 w-4 animate-spin" />} Sanal mikrofonu kur
                     </button>
                     <p className="text-[11px] text-zinc-500">Sürücü VB-Audio'nun resmi sitesinden indirilir. Kurulum yönetici izni gerektirir.</p>
                   </>
                 ) : <p className="text-zinc-500">Bu işlem yalnızca masaüstü uygulamasında kullanılabilir.</p>
               )}
-              {msg && <p className="text-[11px] text-sky-300">{msg}</p>}
-              {err && <p className="text-[11px] text-red-300">{err}</p>}
+              {msg && <p className="text-[11.5px] text-sky-300">{msg}</p>}
+              {err && <p className="text-[11.5px] text-red-300">{err}</p>}
             </>
           )}
 
           {step === 2 && (
             <>
               <p>Discord, OBS veya Zoom'da mikrofon olarak aşağıdaki cihazı seçin:</p>
-              <div className="rounded-lg border border-nardo-700 bg-nardo-950 px-3 py-2 font-mono text-[12px] text-orange-300">
+              <div className="pro-inset px-3.5 py-2.5 font-mono text-[12px] text-orange-300">
                 {vIn ? vIn.name : "CABLE Output (VB-Audio Virtual Cable)"}
               </div>
               <p className="text-zinc-500">Cihaz, Windows ve diğer uygulamalarda aynı adla listelenir.</p>
@@ -125,16 +130,16 @@ export const SetupWizard: React.FC<Props> = (p) => {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-nardo-700 px-5 py-3">
-          <button onClick={step === 0 ? p.onClose : () => setStep(step - 1)} className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:text-white">
+        <div className="flex items-center justify-between border-t border-white/[0.07] px-5 py-3">
+          <button onClick={step === 0 ? p.onClose : () => setStep(step - 1)} className="rounded-full px-3.5 py-1.5 text-xs text-zinc-400 transition hover:text-white">
             {step === 0 ? "Daha sonra" : "Geri"}
           </button>
           {step < 2 ? (
-            <button onClick={() => setStep(step + 1)} className="rounded-lg bg-orange-500 px-4 py-1.5 text-xs font-bold text-white">
+            <button onClick={() => setStep(step + 1)} className="rounded-full bg-orange-500 px-5 py-1.5 text-xs font-medium text-nardo-950 transition hover:bg-orange-400">
               {step === 1 && !vOut ? "Atla" : "İleri"}
             </button>
           ) : (
-            <button onClick={finish} className="rounded-lg bg-orange-500 px-4 py-1.5 text-xs font-bold text-white">Motoru başlat</button>
+            <button onClick={finish} className="rounded-full bg-orange-500 px-5 py-1.5 text-xs font-medium text-nardo-950 transition hover:bg-orange-400">Motoru başlat</button>
           )}
         </div>
       </div>

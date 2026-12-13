@@ -13,6 +13,7 @@ use dsp::{DspConfig, TelemetryData};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -32,12 +33,22 @@ pub struct DspPreset {
 
 struct AppState {
     config: Arc<Mutex<DspConfig>>,
+    config_ver: Arc<AtomicU64>,
+    muted: Arc<AtomicBool>,
     telemetry: Arc<Mutex<TelemetryData>>,
     streams: Mutex<Option<ActiveStreams>>,
     overlay: Mutex<(String, String, bool)>, // (stil, köşe, cpu göstergesi)
+    overlay_visible: AtomicBool,
     usage: Arc<Mutex<(f32, f32)>>, // (cpu %, bellek MB) tüm uygulama süreçleri
+    usage_active: Arc<AtomicBool>,
     pad: soundpad::Hub,
     monitor_stream: Mutex<Option<MonitorStream>>,
+}
+
+fn sync_usage_active(state: &AppState) {
+    let vis = state.overlay_visible.load(Ordering::Relaxed);
+    let cpu = state.overlay.lock().map(|o| o.2).unwrap_or(false);
+    state.usage_active.store(vis && cpu, Ordering::Relaxed);
 }
 
 const CPU_PILL_W: f64 = 66.0;
@@ -122,13 +133,16 @@ fn start_dsp_engine(
     if let Ok(mut active) = state.streams.lock() {
         *active = None;
     }
+    state.muted.store(config.mute, Ordering::Relaxed);
     if let Ok(mut cfg) = state.config.lock() {
         *cfg = config;
     }
+    state.config_ver.fetch_add(1, Ordering::Release);
     let streams = start_duplex_engine(
         &input_id,
         &output_id,
         Arc::clone(&state.config),
+        Arc::clone(&state.config_ver),
         Arc::clone(&state.telemetry),
         Arc::clone(&state.pad.out),
     )?;
@@ -151,9 +165,11 @@ fn stop_dsp_engine(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn update_dsp_config(config: DspConfig, state: State<'_, AppState>) -> Result<(), String> {
+    state.muted.store(config.mute, Ordering::Relaxed);
     if let Ok(mut cfg) = state.config.lock() {
         *cfg = config;
     }
+    state.config_ver.fetch_add(1, Ordering::Release);
     Ok(())
 }
 
@@ -179,7 +195,7 @@ fn get_status(state: State<'_, AppState>) -> StatusData {
     if !running {
         telemetry = TelemetryData::default();
     }
-    let muted = state.config.lock().map(|c| c.mute).unwrap_or(false);
+    let muted = state.muted.load(Ordering::Relaxed);
     let (overlay_style, overlay_corner, overlay_cpu) = state
         .overlay
         .lock()
@@ -199,7 +215,9 @@ fn get_status(state: State<'_, AppState>) -> StatusData {
 }
 
 #[tauri::command]
-fn set_overlay_visible(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
+fn set_overlay_visible(app: tauri::AppHandle, state: State<'_, AppState>, visible: bool) -> Result<(), String> {
+    state.overlay_visible.store(visible, Ordering::Relaxed);
+    sync_usage_active(&state);
     if let Some(w) = app.get_webview_window("overlay") {
         if visible {
             w.show().map_err(|e| e.to_string())?;
@@ -221,6 +239,7 @@ fn set_overlay(
     if let Ok(mut o) = state.overlay.lock() {
         *o = (style.clone(), corner.clone(), show_cpu);
     }
+    sync_usage_active(&state);
     if let Some(w) = app.get_webview_window("overlay") {
         place_overlay(&w, &style, &corner, show_cpu);
     }
@@ -266,19 +285,30 @@ Start-Process $setup.FullName -Verb RunAs -Wait
     }
 }
 
-/// Uygulamanın (ve WebView2 alt süreçlerinin) toplam CPU/bellek kullanımını saniyede bir ölçer.
-fn spawn_usage_monitor(usage: Arc<Mutex<(f32, f32)>>) {
+/// Uygulamanın (ve WebView2 alt süreçlerinin) toplam CPU/bellek kullanımını yalnızca gerektiğinde ölçer.
+fn spawn_usage_monitor(usage: Arc<Mutex<(f32, f32)>>, usage_active: Arc<AtomicBool>) {
     use std::collections::HashSet;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     std::thread::spawn(move || {
         let me = Pid::from_u32(std::process::id());
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
-        let mut sys = match System::new() {
-            Ok(s) => s,
-            Err(_) => return, // izleme kullanılamıyorsa gösterge 0 kalır, uygulama etkilenmez
-        };
+        let mut sys: Option<System> = None;
         loop {
-            sys.refresh_processes_specifics(
+            if !usage_active.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                continue;
+            }
+            let s = match sys.as_mut() {
+                Some(s) => s,
+                None => match System::new() {
+                    Ok(new_sys) => {
+                        sys = Some(new_sys);
+                        sys.as_mut().unwrap()
+                    }
+                    Err(_) => return, // izleme kullanılamıyorsa gösterge 0 kalır, uygulama etkilenmez
+                },
+            };
+            s.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
                 ProcessRefreshKind::nothing().with_cpu().with_memory(),
@@ -286,7 +316,7 @@ fn spawn_usage_monitor(usage: Arc<Mutex<(f32, f32)>>) {
             let mut family: HashSet<Pid> = HashSet::from([me]);
             loop {
                 let before = family.len();
-                for (pid, p) in sys.processes() {
+                for (pid, p) in s.processes() {
                     if let Some(parent) = p.parent() {
                         if family.contains(&parent) {
                             family.insert(*pid);
@@ -299,7 +329,7 @@ fn spawn_usage_monitor(usage: Arc<Mutex<(f32, f32)>>) {
             }
             let (mut cpu, mut mem) = (0.0_f32, 0.0_f32);
             for pid in &family {
-                if let Some(p) = sys.process(*pid) {
+                if let Some(p) = s.process(*pid) {
                     cpu += p.cpu_usage();
                     mem += p.memory() as f32;
                 }
@@ -307,7 +337,7 @@ fn spawn_usage_monitor(usage: Arc<Mutex<(f32, f32)>>) {
             if let Ok(mut u) = usage.lock() {
                 *u = ((cpu / cores).clamp(0.0, 100.0), mem / 1_048_576.0);
             }
-            std::thread::sleep(std::time::Duration::from_millis(1000));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
         }
     });
 }
@@ -325,6 +355,11 @@ fn get_telemetry(state: State<'_, AppState>) -> TelemetryData {
 fn save_profiles(profiles: Vec<DspPreset>) -> Result<(), String> {
     let path = config_file_path();
     let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &path).is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&tmp);
     fs::write(path, json).map_err(|e| e.to_string())
 }
 
@@ -472,12 +507,17 @@ fn soundpad_set_monitor(output_id: Option<String>, state: State<'_, AppState>) -
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let def_cfg = DspConfig::default();
     let state = AppState {
-        config: Arc::new(Mutex::new(DspConfig::default())),
+        muted: Arc::new(AtomicBool::new(def_cfg.mute)),
+        config: Arc::new(Mutex::new(def_cfg)),
+        config_ver: Arc::new(AtomicU64::new(1)),
         telemetry: Arc::new(Mutex::new(TelemetryData::default())),
         streams: Mutex::new(None),
         overlay: Mutex::new(("pill".into(), "tr".into(), false)),
+        overlay_visible: AtomicBool::new(true),
         usage: Arc::new(Mutex::new((0.0, 0.0))),
+        usage_active: Arc::new(AtomicBool::new(false)),
         pad: soundpad::Hub::new(),
         monitor_stream: Mutex::new(None),
     };
@@ -518,7 +558,16 @@ pub fn run() {
                             let _ = w.set_focus();
                         }
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let st = app.state::<AppState>();
+                        if let Ok(mut active) = st.streams.lock() {
+                            *active = None;
+                        }
+                        if let Ok(mut mon) = st.monitor_stream.lock() {
+                            *mon = None;
+                        }
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -561,7 +610,8 @@ pub fn run() {
             let _ = overlay.set_ignore_cursor_events(true);
             place_overlay(&overlay, "pill", "tr", false);
             fit_main_window(app);
-            spawn_usage_monitor(app.state::<AppState>().usage.clone());
+            let st = app.state::<AppState>();
+            spawn_usage_monitor(st.usage.clone(), st.usage_active.clone());
             Ok(())
         })
         .on_window_event(|window, event| {

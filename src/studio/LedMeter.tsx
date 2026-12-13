@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
+import { themeColor } from "../lib/theme";
 
 interface Props {
   label: string;
@@ -12,45 +13,82 @@ interface Props {
 
 const SEG = 36;
 
-/** Bölmeli LED ölçer, tepe değeri kısa süre tutar */
-export const LedMeter: React.FC<Props> = ({ label, db, min = -60, max = 0, reduction = false, height = 132 }) => {
-  const [peak, setPeak] = useState(0);
-  const hold = useRef(0);
+/** Yüksek çözünürlüklü kanvas LED ölçer, tepe tutma ve yumuşak düşüş */
+export const LedMeter: React.FC<Props> = React.memo(({ label, db, min = -60, max = 0, reduction = false, height = 132 }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const peakRef = useRef({ seg: 0, holdAt: 0 });
   const span = reduction ? 18 : max - min;
   const level = reduction ? Math.min(18, Math.max(0, db)) / span : Math.max(0, Math.min(1, (db - min) / span));
   const lit = Math.round(level * SEG);
+  const clip = !reduction && db >= -0.5;
+  const text = reduction ? db.toFixed(1) : db <= min + 0.5 ? "−∞" : db.toFixed(1);
 
   useEffect(() => {
-    if (reduction) return;
-    if (lit >= peak) { setPeak(lit); hold.current = performance.now(); }
-    else if (performance.now() - hold.current > 1200) setPeak((p) => Math.max(lit, p - 1));
-  }, [lit]); // eslint-disable-line react-hooks/exhaustive-deps
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = 12;
+    const h = height;
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
 
-  const clip = !reduction && db >= -0.5;
-  const color = (i: number) => {
-    if (reduction) return "rgb(var(--ac-400))";
-    const f = i / SEG;
-    if (f > 0.93) return "rgb(var(--clip))";
-    if (f > 0.75) return "rgb(var(--ac-400))";
-    return "rgb(var(--sage))";
-  };
-  const text = reduction ? db.toFixed(1) : db <= min + 0.5 ? "−∞" : db.toFixed(1);
+    const now = performance.now();
+    const pk = peakRef.current;
+    if (!reduction) {
+      if (lit >= pk.seg) {
+        pk.seg = lit;
+        pk.holdAt = now;
+      } else if (now - pk.holdAt > 1100) {
+        pk.seg = Math.max(lit, pk.seg - 1);
+      }
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const pad = 2;
+    const gap = 1.5;
+    const innerW = w - pad * 2;
+    const segH = (h - pad * 2 - gap * (SEG - 1)) / SEG;
+
+    const sage = themeColor("--sage", 1);
+    const ac = themeColor("--ac-400", 1);
+    const clipCol = themeColor("--clip", 1);
+    const dim = "rgba(255, 255, 255, 0.065)";
+
+    for (let k = 0; k < SEG; k++) {
+      const i = reduction ? k : SEG - 1 - k;
+      const on = reduction ? k < lit : i < lit;
+      const isPeak = !reduction && i === pk.seg - 1 && pk.seg > 1;
+      const y = pad + k * (segH + gap);
+
+      let fill = dim;
+      if (on || isPeak) {
+        if (reduction) {
+          fill = ac;
+        } else {
+          const f = i / SEG;
+          fill = f > 0.92 ? clipCol : f > 0.74 ? ac : sage;
+        }
+      }
+      ctx.globalAlpha = on ? 1 : isPeak ? 0.9 : 1;
+      ctx.fillStyle = fill;
+      ctx.fillRect(pad, y, innerW, Math.max(1, segH));
+    }
+    ctx.globalAlpha = 1;
+  }, [lit, height, reduction]);
 
   return (
     <div className="flex flex-col items-center gap-1.5">
-      <div className="flex w-3 flex-col gap-[2px] rounded-[3px] bg-black/30 p-[2px] ring-1 ring-white/5" style={{ height }}>
-        {Array.from({ length: SEG }, (_, k) => {
-          const i = reduction ? k : SEG - 1 - k;
-          const on = reduction ? k < lit : i < lit;
-          const isPeak = !reduction && i === peak - 1 && peak > 1;
-          return (
-            <span key={k} className="min-h-0 flex-1 rounded-[1px]"
-              style={{ background: on || isPeak ? color(i) : "rgb(255 255 255 / 0.06)", opacity: on ? 1 : isPeak ? 0.9 : 1 }} />
-          );
-        })}
+      <div className="rounded-[4px] bg-black/35 ring-1 ring-white/[0.06]" style={{ height }}>
+        <canvas ref={canvasRef} style={{ width: 12, height }} className="block" />
       </div>
-      <span className={`text-[11px] tabular-nums ${clip ? "text-[rgb(var(--clip))]" : "text-zinc-300"}`}>{text}</span>
-      <span className="text-[11px] text-zinc-500">{label}</span>
+      <span className={`text-[11px] font-medium tabular-nums ${clip ? "text-[rgb(var(--clip))]" : "text-zinc-200"}`}>{text}</span>
+      <span className="text-[10.5px] text-zinc-500">{label}</span>
     </div>
   );
-};
+});

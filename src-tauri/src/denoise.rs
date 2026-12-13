@@ -18,6 +18,10 @@ impl Resampler {
     fn new(in_rate: f32, out_rate: f32) -> Self {
         Self { step: in_rate / out_rate, pos: 0.0, prev: 0.0 }
     }
+    fn reset(&mut self) {
+        self.pos = 0.0;
+        self.prev = 0.0;
+    }
     #[inline]
     fn push(&mut self, x: f32, out: &mut impl FnMut(f32)) {
         while self.pos < 1.0 {
@@ -33,9 +37,10 @@ pub struct Denoiser {
     state: Box<DenoiseState<'static>>,
     up: Option<Resampler>,
     down: Option<Resampler>,
-    in48: Vec<f32>,
+    in48: VecDeque<f32>,
     frame_out: Vec<f32>,
     outq: VecDeque<f32>,
+    prime: usize,
     warmup: u8,
 }
 
@@ -49,11 +54,27 @@ impl Denoiser {
             state: DenoiseState::new(),
             up: if same { None } else { Some(Resampler::new(sample_rate, RNN_RATE)) },
             down: if same { None } else { Some(Resampler::new(RNN_RATE, sample_rate)) },
-            in48: Vec::with_capacity(FRAME * 2),
+            in48: VecDeque::with_capacity(FRAME * 2),
             frame_out: vec![0.0; FRAME],
             outq,
+            prime,
             warmup: 2,
         }
+    }
+
+    pub fn reset(&mut self) {
+        self.state = DenoiseState::new();
+        if let Some(r) = self.up.as_mut() {
+            r.reset();
+        }
+        if let Some(r) = self.down.as_mut() {
+            r.reset();
+        }
+        self.in48.clear();
+        self.frame_out.fill(0.0);
+        self.outq.clear();
+        self.outq.extend(std::iter::repeat_n(0.0, self.prime));
+        self.warmup = 2;
     }
 
     /// Gecikme (ms): bir çerçeve ≈ 10 ms.
@@ -71,13 +92,14 @@ impl Denoiser {
             match self.up.as_mut() {
                 Some(r) => {
                     let v = &mut self.in48;
-                    r.push(x, &mut |y| v.push(y));
+                    r.push(x, &mut |y| v.push_back(y));
                 }
-                None => self.in48.push(x),
+                None => self.in48.push_back(x),
             }
             // 2) Tam çerçeve oluştuysa RNNoise'tan geçir
             while self.in48.len() >= FRAME {
-                for (d, s48) in frame_in.iter_mut().zip(self.in48.drain(..FRAME)) {
+                for d in frame_in.iter_mut() {
+                    let s48 = self.in48.pop_front().unwrap_or(0.0);
                     *d = (s48 * I16).clamp(-I16, I16 - 1.0);
                 }
                 vad = self.state.process_frame(&mut self.frame_out, &frame_in);
@@ -157,5 +179,19 @@ mod tests {
         }
         let out_rms = rms(&buf[24_000..]);
         assert!((out_rms / orig_rms - 1.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn reset_restores_clean_state() {
+        let mut d = Denoiser::new(44_100.0);
+        let mut buf: Vec<f32> = (0..4410).map(|i| 0.25 * (2.0 * PI * 440.0 * i as f32 / 44_100.0).sin()).collect();
+        d.process(&mut buf, 1.0);
+        d.reset();
+        assert!(d.in48.is_empty());
+        assert_eq!(d.outq.len(), d.prime);
+        assert_eq!(d.warmup, 2);
+        let mut silence = vec![0.0; 960];
+        d.process(&mut silence, 1.0);
+        assert!(silence.iter().all(|v| v.is_finite() && v.abs() < 1e-6));
     }
 }

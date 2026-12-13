@@ -1,5 +1,26 @@
 # Sürüm notları
 
+## 1.0.1
+- **v3 Yeni Nesil Stüdyo Arayüzü**: Obsidyen-grafit yüzeyler, sıcak şampanya ve adaçayı renk paleti, ince üst parlamalı paneller, koyu sistem açılır listeleri ve daha hızlı (720 ms) açılış animasyonu
+- **Stüdyo İş Akışı**:
+  - Sinyal yolunda çekirdek modüllerin (Ekolayzer, Noise Gate, De-Esser, Kompresör) sürükle-bırak ve ok tuşlarıyla anlık sıralanabilmesi + satır üzerinde canlı parametre özeti
+  - A/B karşılaştırma düğmesi (`A | B`), `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) klavye kısayolları ile geri al/yinele
+  - Giriş/çıkış bölümünde tek tıkla ses cihazı yenileme ve sanal mikrofon bağlantı göstergesi
+  - Ekolayzerde seçili bandın bireysel frekans tepki dolgusu; Soundpad'de 6+ ses için anlık arama kutusu
+- **Performans & Ses Motoru Optimizasyonları**:
+  - Ses işleme thread'inde kilitsiz (atomik sürüm kontrollü) ayar senkronizasyonu ve `try_lock` ile kesintisiz telemetri aktarımı
+  - Çıkış halka tamponunda kısa kilitli toplu okuma, RNNoise'ta `VecDeque` çerçeve kuyruğu ve bellek ayırmadan sıfırlama
+  - Sıfır bellek tahsisli 1024 noktalık FFT analizörü (önceden hesaplanmış bant aralıkları ve twiddle tabloları)
+  - Biquad süzgeçlerde denormal koruması, kompresör eşik altında gereksiz log/exp atlama ve Soundpad çözücüsünde yeniden kullanılabilir `SampleBuffer`
+  - Harici telemetri deposu (`telemetryStore`) ve CSS renk önbelleği sayesinde saniyede 20 kez tam arayüz yeniden çizimi ortadan kaldırıldı; LED ölçerler ve spektrum analizörü yüksek DPI kanvasa taşındı
+  - Arka planda CPU izleyici yalnızca overlay CPU göstergesi açıkken çalışır; overlay ve Soundpad yoklama aralıkları duruma göre uyarlanır
+- **Hata Düzeltmeleri**:
+  - Otomatik profil değiştiricinin uygulama sistem tepsisine küçültüldüğünde de çalışması sağlandı
+  - USB ses cihazlarının Windows dizin numarası değiştiğinde cihazın adına göre otomatik eşleşme eklendi
+  - Ekolayzer sürükleme sınırlandırması (±18 dB / 20 Hz–20 kHz) ve fare tekerleğiyle Q ayarlarken sayfa kayması düzeltildi
+  - Soundpad'de düzenleyici kapanırken/Enter'da isim kaydı, kısayol tuşlarının gereksiz yere yeniden kaydedilmesi ve klip başlangıç çıtırtısı (64 örnek yumuşak giriş) giderildi
+  - Kurulum sihirbazı `Esc` dinleyici sızıntısı, döner düğme SVG gradient kimlik çakışması, atomik profil dosyası yazımı ve çıkışta WASAPI akışlarının temiz kapatılması sağlandı
+
 ## 0.9.5
 - Yeni: açılış animasyonu (logo, yayılan halkalar, yükleme çubuğu)
 - Yeni: "Motoru başlat" düğmesinde dönen yükleme göstergesi, açılınca parlama ve üst çubukta ışık geçişi

@@ -368,8 +368,16 @@ impl BiquadFilter {
     #[inline]
     pub(crate) fn process(&mut self, x: f32) -> f32 {
         let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
+        let mut z1 = self.b1 * x - self.a1 * y + self.z2;
+        let mut z2 = self.b2 * x - self.a2 * y;
+        if z1.abs() < 1e-20 {
+            z1 = 0.0;
+        }
+        if z2.abs() < 1e-20 {
+            z2 = 0.0;
+        }
+        self.z1 = z1;
+        self.z2 = z2;
         y
     }
 }
@@ -389,6 +397,7 @@ pub struct DspProcessor {
     denoiser: Option<Box<Denoiser>>,
     pro: crate::pro_dsp::ProDsp,
     noise_was_on: bool,
+    noise_needs_reset: bool,
     sync_key: u64,
     scratch: Vec<f32>,
 }
@@ -403,6 +412,7 @@ struct Prep {
     gate_floor: f32,
     comp_att: f32,
     comp_rel: f32,
+    comp_knee_low_lin: f32,
     knee: f32,
     comp_mix: f32,
     makeup: f32,
@@ -428,6 +438,7 @@ impl DspProcessor {
             denoiser: None,
             pro: crate::pro_dsp::ProDsp::new(sample_rate),
             noise_was_on: false,
+            noise_needs_reset: false,
             sync_key: 0,
             scratch: Vec::new(),
         };
@@ -441,21 +452,25 @@ impl DspProcessor {
 
     fn fingerprint(cfg: &DspConfig) -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
-        let mut mix = |v: f32| {
-            h ^= v.to_bits() as u64;
+        let mut mix_u32 = |v: u32| {
+            h ^= v as u64;
             h = h.wrapping_mul(0x100000001b3);
         };
-        mix(cfg.hpf.cutoff_hz);
-        mix(cfg.de_esser.freq_hz);
-        mix(Self::de_q(cfg));
-        mix(cfg.eq.bands.len() as f32);
+        mix_u32(cfg.hpf.enabled as u32);
+        mix_u32(cfg.hpf.cutoff_hz.to_bits());
+        mix_u32(cfg.de_esser.freq_hz.to_bits());
+        mix_u32(Self::de_q(cfg).to_bits());
+        mix_u32(cfg.eq.enabled as u32);
+        mix_u32(cfg.eq.bands.len() as u32);
         for b in &cfg.eq.bands {
-            mix(b.freq);
-            mix(b.gain_db);
-            mix(b.q);
-            mix(b.enabled as u8 as f32);
-            mix(b.band_type.len() as f32);
-            mix(b.band_type.as_bytes().first().copied().unwrap_or(0) as f32);
+            mix_u32(b.freq.to_bits());
+            mix_u32(b.gain_db.to_bits());
+            mix_u32(b.q.to_bits());
+            mix_u32(b.enabled as u32);
+            mix_u32(b.band_type.len() as u32);
+            for &byte in b.band_type.as_bytes() {
+                mix_u32(byte as u32);
+            }
         }
         h
     }
@@ -489,6 +504,7 @@ impl DspProcessor {
         let sr = self.sample_rate;
         let hold_ms = if pro_on { cfg.pro.gate.hold_ms.clamp(0.0, 1000.0) } else { 0.0 };
         let floor_db = if pro_on { cfg.pro.gate.range_db } else { -90.0 };
+        let knee = if pro_on { cfg.pro.comp.knee_db.clamp(0.1, 24.0) } else { 6.0 };
         Prep {
             pro_on,
             gate_thresh: db_to_lin(cfg.gate.threshold_db),
@@ -498,7 +514,8 @@ impl DspProcessor {
             gate_floor: if floor_db <= -90.0 { 0.0 } else { db_to_lin(floor_db) },
             comp_att: (-1.0 / (cfg.compressor.attack_ms.max(0.5) * 0.001 * sr)).exp(),
             comp_rel: (-1.0 / (cfg.compressor.release_ms.max(1.0) * 0.001 * sr)).exp(),
-            knee: if pro_on { cfg.pro.comp.knee_db.clamp(0.1, 24.0) } else { 6.0 },
+            comp_knee_low_lin: db_to_lin(cfg.compressor.threshold_db - knee * 0.5),
+            knee,
             comp_mix: if pro_on { cfg.pro.comp.mix.clamp(0.0, 1.0) } else { 1.0 },
             makeup: db_to_lin(cfg.compressor.makeup_db),
             de_att: (-1.0 / (0.001 * sr)).exp(),
@@ -572,21 +589,25 @@ impl DspProcessor {
                     } else {
                         self.comp_env = p.comp_rel * self.comp_env + (1.0 - p.comp_rel) * level;
                     }
-                    let env_db = lin_to_db(self.comp_env);
-                    let over = env_db - cfg.compressor.threshold_db;
-                    let slope = 1.0 - 1.0 / cfg.compressor.ratio.max(1.0);
-                    let knee = p.knee;
-                    let gr_db = if 2.0 * over < -knee {
-                        0.0
-                    } else if 2.0 * over.abs() <= knee {
-                        slope * (over + knee / 2.0).powi(2) / (2.0 * knee)
-                    } else {
-                        slope * over
-                    };
-                    if gr_db > *max_gr {
-                        *max_gr = gr_db;
+                    if self.comp_env > p.comp_knee_low_lin {
+                        let env_db = lin_to_db(self.comp_env);
+                        let over = env_db - cfg.compressor.threshold_db;
+                        let slope = 1.0 - 1.0 / cfg.compressor.ratio.max(1.0);
+                        let knee = p.knee;
+                        let gr_db = if 2.0 * over < -knee {
+                            0.0
+                        } else if 2.0 * over.abs() <= knee {
+                            slope * (over + knee / 2.0).powi(2) / (2.0 * knee)
+                        } else {
+                            slope * over
+                        };
+                        if gr_db > *max_gr {
+                            *max_gr = gr_db;
+                        }
+                        if gr_db > 0.0 {
+                            s *= db_to_lin(-gr_db);
+                        }
                     }
-                    s *= db_to_lin(-gr_db);
                     s *= p.makeup;
                     if p.comp_mix < 0.999 {
                         // Paralel sıkıştırma: işlenmiş ve işlenmemiş ses karıştırılır
@@ -628,11 +649,15 @@ impl DspProcessor {
         if noise_on {
             let rate = self.sample_rate;
             let d = self.denoiser.get_or_insert_with(|| Box::new(Denoiser::new(rate)));
+            if self.noise_needs_reset {
+                d.reset();
+                self.noise_needs_reset = false;
+            }
             self.scratch.clear();
             self.scratch.extend(buffer.iter().map(|x| *x * in_gain));
             d.process(&mut self.scratch, cfg.noise.strength);
         } else if self.noise_was_on {
-            self.denoiser = None; // kapanınca iç durumu sıfırla
+            self.noise_needs_reset = true; // kapatınca bellek bırakılır, tekrar açılınca sıfırlanır
         }
         self.noise_was_on = noise_on;
 

@@ -45,6 +45,7 @@ pub fn decode_file(path: &str) -> Result<Sound, String> {
         .map_err(|_| "Ses çözücü başlatılamadı.".to_string())?;
 
     let mut out: Vec<f32> = Vec::new();
+    let mut sb: Option<(SampleBuffer<f32>, symphonia::core::audio::SignalSpec)> = None;
     let limit = (rate * MAX_SECS) as usize;
     loop {
         let packet = match format.next_packet() {
@@ -64,9 +65,13 @@ pub fn decode_file(path: &str) -> Result<Sound, String> {
             Ok(buf) => {
                 let spec = *buf.spec();
                 let ch = spec.channels.count().max(1);
-                let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-                sb.copy_interleaved_ref(buf);
-                for frame in sb.samples().chunks(ch) {
+                let needed = buf.capacity() * ch;
+                if sb.as_ref().map(|(b, sp)| *sp != spec || b.capacity() < needed).unwrap_or(true) {
+                    sb = Some((SampleBuffer::<f32>::new(buf.capacity() as u64, spec), spec));
+                }
+                let buf_ref = &mut sb.as_mut().unwrap().0;
+                buf_ref.copy_interleaved_ref(buf);
+                for frame in buf_ref.samples().chunks(ch) {
                     out.push(frame.iter().sum::<f32>() / ch as f32);
                 }
             }
@@ -90,6 +95,7 @@ struct Voice {
     pos: f64,
     gain: f32,
     looping: bool,
+    fade_pos: u32,
 }
 
 /// Çalan sesleri toplayan karıştırıcı. Her çıkış (mikrofon, kulaklık) kendi karıştırıcısını kullanır.
@@ -108,7 +114,7 @@ impl Mixer {
     pub fn play(&mut self, id: &str, sound: Arc<Sound>, gain: f32, looping: bool) {
         // Aynı ses yeniden tetiklenirse baştan başlar
         self.voices.retain(|v| v.id != id);
-        self.voices.push(Voice { id: id.to_string(), sound, pos: 0.0, gain, looping });
+        self.voices.push(Voice { id: id.to_string(), sound, pos: 0.0, gain, looping, fade_pos: 0 });
     }
 
     pub fn stop(&mut self, id: &str) {
@@ -119,6 +125,7 @@ impl Mixer {
         self.voices.clear();
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_empty(&self) -> bool {
         self.voices.is_empty()
     }
@@ -138,20 +145,34 @@ impl Mixer {
             return 0.0;
         }
         let mut sum = 0.0f32;
+        let mut any_finished = false;
         for v in self.voices.iter_mut() {
             let s = &v.sound.samples;
             let i = v.pos as usize;
             if i + 1 >= s.len() {
                 if v.looping {
                     v.pos = 0.0;
+                } else {
+                    any_finished = true;
                 }
                 continue;
             }
             let f = (v.pos - i as f64) as f32;
-            sum += (s[i] + (s[i + 1] - s[i]) * f) * v.gain;
+            let fade = if v.fade_pos < 64 {
+                v.fade_pos += 1;
+                v.fade_pos as f32 / 64.0
+            } else {
+                1.0
+            };
+            sum += (s[i] + (s[i + 1] - s[i]) * f) * v.gain * fade;
             v.pos += v.sound.rate as f64 / out_rate as f64;
+            if !v.looping && (v.pos as usize) + 1 >= s.len() {
+                any_finished = true;
+            }
         }
-        self.voices.retain(|v| v.looping || (v.pos as usize) + 1 < v.sound.samples.len());
+        if any_finished {
+            self.voices.retain(|v| v.looping || (v.pos as usize) + 1 < v.sound.samples.len());
+        }
         sum * self.master
     }
 }

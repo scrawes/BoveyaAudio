@@ -1,6 +1,6 @@
 [package]
 name = "boveya-audio"
-version = "0.9.5"
+version = "1.0.1"
 description = "Boveya Audio — gerçek zamanlı mikrofon ses işleme uygulaması"
 authors = ["Bora Kocael <scrawes>"]
 edition = "2021"

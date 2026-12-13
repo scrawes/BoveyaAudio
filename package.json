@@ -1,7 +1,7 @@
 {
   "name": "boveya-audio",
   "private": true,
-  "version": "0.9.5",
+  "version": "1.0.1",
   "description": "Boveya Audio — gerçek zamanlı mikrofon ses işleme uygulaması",
   "repository": {
     "type": "git",
